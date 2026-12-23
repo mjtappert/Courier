@@ -4,10 +4,18 @@
   "name": "Courier",
   "icon": "server",
   "logo": "logo.svg",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entry": "Courier.qml",
   "upload": "courier.py",
   "updates": "mjtappert/Courier",
   "tray": true,
-  "color": "#7e47d8"
+  "color": "#7e47d8",
+  "menu": [
+    {
+      "id": "browse",
+      "text": "Browse the server",
+      "icon": "folder",
+      "when": "uploadReady"
+    }
+  ]
 }

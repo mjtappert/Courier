@@ -1,6 +1,7 @@
 """Courier against a real SFTP server running on this computer (paramiko's server side), with a stand-in for the host
 MediaFlo passes to the adapter. Needs paramiko and cryptography."""
 
+import json
 import os
 import socket
 import sys
@@ -396,6 +397,29 @@ class CourierTests(unittest.TestCase):
         self.assertIn("cannot write to /volume", str(raised.exception))
         self.assertIn("/volume/video", str(raised.exception))
         self.assertNotIn("@eaDir", str(raised.exception))
+
+    def test_browse_lists_folders_first_and_keeps_one_session(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        (self.remote / "media" / "Movies").mkdir(parents=True)
+        (self.remote / "media" / "b.mkv").write_bytes(b"x" * 2048)
+        (self.remote / "media" / ".hidden").write_bytes(b"")
+        listing = json.loads(courier.action("browse", self.options(server), host))
+        self.assertEqual((listing["path"], listing["root"], listing["home"]), ("/media", "/media", "/home"))
+        self.assertEqual([(entry["name"], entry["folder"]) for entry in listing["entries"]], [("Movies", True), ("b.mkv", False)])
+        self.assertEqual(listing["entries"][1]["size"], 2048)
+        shown = json.loads(courier.action("browse", self.options(server, browsePath="/media", browseHidden=True), host))
+        self.assertIn(".hidden", [entry["name"] for entry in shown["entries"]])
+        self.assertEqual(len(server.transports), 1)
+        self.assertEqual(json.loads(courier.action("browse", self.options(server, browsePath="/"), host))["path"], "/")
+
+    def test_browse_starts_at_home_until_the_upload_folder_exists(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        self.assertEqual(json.loads(courier.action("browse", self.options(server), host))["path"], "/home")
+        with self.assertRaises(RuntimeError) as raised:
+            courier.action("browse", self.options(server, browsePath="/missing"), host)
+        self.assertIn("/missing does not exist", str(raised.exception))
 
 
 if __name__ == "__main__":

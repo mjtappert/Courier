@@ -4,7 +4,8 @@ MediaFlo loads this file as the plugin's upload adapter and calls, on a worker t
 
 - target(options): where files go, for the window to show; fast and offline.
 - upload(files, options, host): send the files; returns what was uploaded and what failed.
-- action(name, options, host): "test" signs in and checks the remote folder; "forget" drops the saved server key.
+- action(name, options, host): "test" signs in and checks the remote folder; "forget" drops the saved server key;
+  "browse" lists the folder options["browsePath"] (the upload folder when empty) as JSON for the window's browser.
 
 `options` are the settings saved in Courier's window. Passwords and passphrases are never in `options`; they live in
 the system keyring and are read with host.secret().
@@ -12,6 +13,7 @@ the system keyring and are read with host.secret().
 
 import base64
 import hashlib
+import json
 import posixpath
 import socket
 import stat
@@ -20,6 +22,9 @@ from pathlib import Path
 
 TIMEOUT = 20
 DEFAULT_PORT = 22
+# A browsing session stays open between clicks for this long, in seconds, so each folder opens quickly.
+BROWSE_IDLE = 300
+BROWSE_LIMIT = 2000
 
 
 class Cancelled(Exception):
@@ -465,8 +470,80 @@ def upload(files, options, host):
     return {"uploaded": uploaded, "errors": errors, "removeLocal": found["afterUpload"] == "delete"}
 
 
+# Browsing ----------------------------------------------------------------------------------------------------------
+
+def browse_connection(options, host):
+    """A signed-in connection kept in host.memory between browse requests, reopened when settings change, the
+    server dropped it, or it sat idle."""
+    found = settings(options)
+    key = (found["host"], found["port"], found["user"], found["auth"], found["keyFile"])
+    kept = host.memory.get("browse")
+    if kept is not None:
+        connection, kept_key, used = kept
+        alive = connection.transport is not None and connection.transport.is_active()
+        if kept_key == key and alive and time.monotonic() - used < BROWSE_IDLE:
+            connection.host = host
+            connection.found = found
+            host.memory["browse"] = (connection, key, time.monotonic())
+            return connection
+        connection.close()
+        host.memory.pop("browse", None)
+    connection = Connection(options, host).__enter__()
+    host.memory["browse"] = (connection, key, time.monotonic())
+    return connection
+
+
+def is_folder(sftp, folder, entry):
+    if stat.S_ISLNK(entry.st_mode or 0):
+        try:
+            return stat.S_ISDIR(sftp.stat(posixpath.join(folder, entry.filename)).st_mode or 0)
+        except OSError:
+            return False
+    return stat.S_ISDIR(entry.st_mode or 0)
+
+
+def browse(options, host):
+    """The folder options["browsePath"] on the server, or the upload folder (the home folder when that doesn't exist
+    yet), as {"path", "root", "home", "entries": [{"name", "folder", "size", "modified"}], "more"}. Hidden entries are
+    left out unless options["browseHidden"] is true."""
+    connection = browse_connection(options, host)
+    sftp = connection.sftp
+    home = sftp.normalize(".")
+    root = connection.root()
+    asked = str(options.get("browsePath") or "").strip()
+    folder = posixpath.normpath(asked if asked.startswith("/") else posixpath.join(home, asked)) if asked else root
+    try:
+        listing = sftp.listdir_attr(folder)
+    except FileNotFoundError:
+        if asked:
+            raise RuntimeError(f"{folder} does not exist on the server.")
+        folder, listing = home, sftp.listdir_attr(home)
+    except PermissionError as error:
+        raise RuntimeError(f"You can't open {folder} on the server: permission denied.") from error
+    except OSError as error:
+        connection.close()
+        host.memory.pop("browse", None)
+        raise RuntimeError(f"Could not open {folder}: {error}") from error
+    hidden = bool(options.get("browseHidden"))
+    entries = []
+    for entry in listing:
+        if not hidden and entry.filename.startswith((".", "#", "@")):
+            continue
+        entries.append({"name": entry.filename, "folder": is_folder(sftp, folder, entry),
+                        "size": entry.st_size or 0, "modified": entry.st_mtime or 0})
+    entries.sort(key=lambda item: (not item["folder"], item["name"].casefold()))
+    host.memory["browse"] = (connection, host.memory["browse"][1], time.monotonic())
+    return json.dumps({"path": folder, "root": root, "home": home, "entries": entries[:BROWSE_LIMIT],
+                       "more": max(0, len(entries) - BROWSE_LIMIT)})
+
+
 def action(name, options, host):
     found = settings(options)
+    if name == "browse":
+        try:
+            return browse(options, host)
+        except Cancelled:
+            raise RuntimeError("Cancelled.")
     if name == "forget":
         if problem(found) and not found["host"]:
             raise RuntimeError("Enter the server's address first.")

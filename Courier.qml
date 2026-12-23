@@ -45,6 +45,18 @@ Rectangle {
     property bool showAction: false
     property string notice: ""
 
+    // The server browser: what the last "browse" action listed, opened from the folder's Browse button or from
+    // "Browse the server" on Courier's button in MediaFlo.
+    property bool browsing: false
+    property bool browseHidden: false
+    property var listing: null
+    property string browseError: ""
+    property int handledRequest: 0
+    readonly property bool browseRunning: actionRunning && action.name === "browse"
+    readonly property var entries: listing ? listing.entries : []
+    readonly property var menuRequest: job.menuRequest || ({ id: "", serial: 0 })
+    readonly property bool canBrowse: supported && hostField.text.trim() !== "" && userField.text.trim() !== ""
+
     readonly property string auth: authChoice.currentValue || "password"
     readonly property bool usesPassword: auth === "password" || auth === "interactive"
     readonly property string targetText: {
@@ -120,11 +132,86 @@ Rectangle {
     onActionRunningChanged: {
         if (!actionRunning && host && typeof host.setActivity === "function")
             host.setActivity("")
+        if (!actionRunning && action.name === "browse")
+            browsed()
     }
+
+    function browseTo(path) {
+        if (!canBrowse || actionRunning)
+            return
+        browsing = true
+        browseError = ""
+        const options = form()
+        options.browsePath = path
+        options.browseHidden = browseHidden
+        host.runUploadAction("browse", options)
+    }
+
+    function browsed() {
+        if (!action.ok) {
+            browseError = action.text
+            return
+        }
+        try {
+            listing = JSON.parse(action.text)
+        } catch (error) {
+            browseError = qsTr("The server's answer could not be read.")
+        }
+    }
+
+    function childPath(name) {
+        return listing.path === "/" ? "/" + name : listing.path + "/" + name
+    }
+
+    function parentPath(path) {
+        const cut = path.lastIndexOf("/")
+        return cut <= 0 ? "/" : path.substring(0, cut)
+    }
+
+    function crumbs(path) {
+        const parts = [{ name: "/", path: "/" }]
+        let built = ""
+        for (const part of path.split("/")) {
+            if (part === "")
+                continue
+            built += "/" + part
+            parts.push({ name: part, path: built })
+        }
+        return parts
+    }
+
+    function humanSize(bytes) {
+        const units = ["B", "KB", "MB", "GB", "TB"]
+        let value = bytes
+        let unit = 0
+        while (value >= 1024 && unit < units.length - 1) {
+            value /= 1024
+            unit++
+        }
+        return (unit === 0 ? value : value.toFixed(value < 10 ? 1 : 0)) + " " + units[unit]
+    }
+
+    function useFolder() {
+        folderField.text = listing.path
+        browsing = false
+        if (save())
+            notice = qsTr("Uploads now go to %1.").arg(listing.path)
+    }
+
+    function handleMenu() {
+        if (menuRequest.serial <= handledRequest)
+            return
+        handledRequest = menuRequest.serial
+        if (menuRequest.id === "browse")
+            browseTo("")
+    }
+
+    onMenuRequestChanged: handleMenu()
 
     Component.onCompleted: {
         loadForm()
         refreshSecrets()
+        handleMenu()
     }
 
     // MediaFlo's line icons, drawn in `ink`.
@@ -211,6 +298,7 @@ Rectangle {
         opacity: enabled ? 1 : 0.48
         selectByMouse: true
         onTextEdited: root.dirty = true
+        Accessible.role: Accessible.EditableText
         background: Rectangle {
             radius: 8 * root.cornerScale
             color: root.windowColor
@@ -345,7 +433,9 @@ Rectangle {
         padding: 0
         spacing: 9
         opacity: enabled ? 1 : 0.48
-        onToggled: root.dirty = true
+        // Off for switches that change the view rather than a setting.
+        property bool setting: true
+        onToggled: if (setting) root.dirty = true
         indicator: Rectangle {
             width: 38
             height: 22
@@ -446,38 +536,39 @@ Rectangle {
                 objectName: "courierTarget"
                 visible: root.wide
                 Layout.maximumWidth: 330
-                implicitWidth: targetRow.implicitWidth + 20
+                implicitWidth: targetRow.implicitWidth + 26
                 implicitHeight: 30
                 radius: 8 * root.cornerScale
-                color: Qt.rgba(root.remoteColor.r, root.remoteColor.g, root.remoteColor.b, 0.12)
-                border.width: 2
-                border.color: root.remoteColor
+                color: "transparent"
+                border.width: 1
+                border.color: root.borderColor
                 RowLayout {
                     id: targetRow
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 7
+                    anchors.leftMargin: 13
+                    anchors.rightMargin: 13
+                    spacing: 6
                     Rectangle {
-                        implicitWidth: badge.implicitWidth + 10
-                        implicitHeight: 18
+                        implicitWidth: badge.implicitWidth + 12
+                        implicitHeight: 16
                         radius: 4 * root.cornerScale
-                        color: root.remoteColor
+                        color: Qt.rgba(root.remoteColor.r, root.remoteColor.g, root.remoteColor.b, 0.16)
                         Text {
                             id: badge
                             anchors.centerIn: parent
                             text: "SFTP"
-                            color: "white"
-                            font.pixelSize: 10
+                            color: root.remoteColor
+                            font.pixelSize: 9
                             font.weight: Font.Bold
+                            font.letterSpacing: 0.6
                         }
                     }
                     Text {
                         Layout.fillWidth: true
                         text: root.targetText
-                        color: root.remoteColor
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
+                        color: root.textColor
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
                         elide: Text.ElideMiddle
                     }
                 }
@@ -492,6 +583,7 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             contentWidth: width
             contentHeight: cards.implicitHeight + 18
+            visible: !root.browsing
             enabled: root.supported
             ScrollBar.vertical: MediaScrollBar {}
             FastWheel { flickable: view }
@@ -532,7 +624,7 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             text: !root.supported ? qsTr("Update MediaFlo to upload files with Courier.")
-                                  : job.uploadSelected ? qsTr("To keep files on this computer instead, click the purple SFTP target beside Upload to in MediaFlo's main window and pick This computer.")
+                                  : job.uploadSelected ? qsTr("To keep files on this computer instead, click the SFTP target beside Upload to in MediaFlo's main window and pick This computer.")
                                   : qsTr("Click the target beside Move to in MediaFlo's main window and pick the SFTP server.")
                             color: root.mutedColor
                             font.pixelSize: 12
@@ -573,19 +665,24 @@ Rectangle {
                             }
                         }
                         Labeled {
-                            label: qsTr("User name")
-                            FormTextField {
-                                id: userField
-                                Accessible.name: qsTr("User name")
-                            }
-                        }
-                        Labeled {
-                            Layout.columnSpan: root.wide ? 2 : 1
                             label: qsTr("Folder on the server")
-                            FormTextField {
-                                id: folderField
-                                placeholderText: qsTr("/srv/media — leave empty for the home folder")
-                                Accessible.name: qsTr("Folder on the server")
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                FormTextField {
+                                    id: folderField
+                                    placeholderText: qsTr("/srv/media — leave empty for the home folder")
+                                    Accessible.name: qsTr("Folder on the server")
+                                }
+                                ActionButton {
+                                    objectName: "browseButton"
+                                    text: qsTr("Browse")
+                                    iconName: "folder"
+                                    implicitHeight: 36
+                                    enabled: root.canBrowse && !root.actionRunning
+                                    tip: qsTr("Sign in and look through the folders on the server")
+                                    onClicked: root.browseTo("")
+                                }
                             }
                         }
                     }
@@ -594,17 +691,30 @@ Rectangle {
                 Card {
                     title: qsTr("Sign in")
                     description: qsTr("Passwords and passphrases stay in the system keyring, never in MediaFlo's settings.")
-                    Labeled {
-                        label: qsTr("Sign in with")
-                        FormSelect {
-                            id: authChoice
-                            Accessible.name: qsTr("Sign in with")
-                            model: [
-                                { text: qsTr("Password"), value: "password" },
-                                { text: qsTr("SSH key file"), value: "key" },
-                                { text: qsTr("Keys in ssh-agent"), value: "agent" },
-                                { text: qsTr("Password and one-time code"), value: "interactive" }
-                            ]
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: root.wide ? 2 : 1
+                        columnSpacing: 12
+                        rowSpacing: 12
+                        Labeled {
+                            label: qsTr("User name")
+                            FormTextField {
+                                id: userField
+                                Accessible.name: qsTr("User name")
+                            }
+                        }
+                        Labeled {
+                            label: qsTr("Sign in with")
+                            FormSelect {
+                                id: authChoice
+                                Accessible.name: qsTr("Sign in with")
+                                model: [
+                                    { text: qsTr("Password"), value: "password" },
+                                    { text: qsTr("SSH key file"), value: "key" },
+                                    { text: qsTr("Keys in ssh-agent"), value: "agent" },
+                                    { text: qsTr("Password and one-time code"), value: "interactive" }
+                                ]
+                            }
                         }
                     }
                     Labeled {
@@ -612,7 +722,7 @@ Rectangle {
                         label: qsTr("Password")
                         FormTextField {
                             id: passwordField
-                            Layout.maximumWidth: 360
+                            Layout.maximumWidth: root.wide ? userField.width : -1
                             echoMode: TextInput.Password
                             placeholderText: root.passwordSaved ? qsTr("Type to replace the saved password") : ""
                             Accessible.name: qsTr("Password")
@@ -708,6 +818,181 @@ Rectangle {
             }
         }
 
+        // The server browser, in place of the settings while open.
+        ColumnLayout {
+            objectName: "courierBrowser"
+            visible: root.browsing
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.leftMargin: 18
+            Layout.rightMargin: 18
+            Layout.bottomMargin: 14
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ActionButton {
+                    text: qsTr("Up")
+                    iconName: "up"
+                    enabled: !!root.listing && root.listing.path !== "/" && !root.actionRunning
+                    onClicked: root.browseTo(root.parentPath(root.listing.path))
+                }
+                Flickable {
+                    id: crumbView
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    contentWidth: crumbRow.implicitWidth
+                    contentX: Math.max(0, contentWidth - width)
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    Row {
+                        id: crumbRow
+                        height: parent.height
+                        spacing: 2
+                        Repeater {
+                            model: root.listing ? root.crumbs(root.listing.path) : []
+                            Row {
+                                id: crumb
+                                required property var modelData
+                                required property int index
+                                readonly property bool last: index === (root.listing ? root.crumbs(root.listing.path).length - 1 : 0)
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+                                Text {
+                                    visible: crumb.index > 1
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "›"
+                                    color: root.mutedColor
+                                    font.pixelSize: 13
+                                }
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: crumbText.implicitWidth + 12
+                                    height: 26
+                                    radius: 6 * root.cornerScale
+                                    color: crumbMouse.containsMouse && !crumb.last ? root.raisedColor : "transparent"
+                                    Text {
+                                        id: crumbText
+                                        anchors.centerIn: parent
+                                        text: crumb.modelData.name
+                                        color: crumb.last ? root.textColor : root.mutedColor
+                                        font.pixelSize: 13
+                                        font.weight: crumb.last ? Font.DemiBold : Font.Normal
+                                    }
+                                    MouseArea {
+                                        id: crumbMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: !crumb.last && !root.actionRunning
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.browseTo(crumb.modelData.path)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                FormSwitch {
+                    setting: false
+                    text: qsTr("Hidden items")
+                    checked: root.browseHidden
+                    enabled: !root.actionRunning
+                    onToggled: {
+                        root.browseHidden = checked
+                        if (root.listing)
+                            root.browseTo(root.listing.path)
+                    }
+                }
+                ActionButton {
+                    text: qsTr("Refresh")
+                    enabled: !root.actionRunning
+                    onClicked: root.browseTo(root.listing ? root.listing.path : "")
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12 * root.cornerScale
+                color: root.panelColor
+                border.color: root.borderColor
+                clip: true
+                ListView {
+                    id: files
+                    objectName: "courierFiles"
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: root.entries
+                    ScrollBar.vertical: MediaScrollBar {}
+                    opacity: root.browseRunning ? 0.5 : 1
+                    delegate: Rectangle {
+                        id: row
+                        required property var modelData
+                        width: ListView.view.width
+                        height: 34
+                        radius: 7 * root.cornerScale
+                        color: rowMouse.containsMouse && modelData.folder ? root.raisedColor : "transparent"
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: modelData.name
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 12
+                            spacing: 10
+                            Glyph {
+                                iconName: row.modelData.folder ? "folder" : "file"
+                                ink: row.modelData.folder ? root.remoteColor : root.mutedColor
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: row.modelData.name
+                                color: root.textColor
+                                font.pixelSize: 13
+                                elide: Text.ElideMiddle
+                            }
+                            Text {
+                                visible: !row.modelData.folder
+                                text: root.humanSize(row.modelData.size)
+                                color: root.mutedColor
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                visible: root.wide && row.modelData.modified > 0
+                                Layout.preferredWidth: 130
+                                horizontalAlignment: Text.AlignRight
+                                text: new Date(row.modelData.modified * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                                color: root.mutedColor
+                                font.pixelSize: 12
+                            }
+                        }
+                        MouseArea {
+                            id: rowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: row.modelData.folder && !root.actionRunning
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.browseTo(root.childPath(row.modelData.name))
+                        }
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width - 60
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    visible: !root.browseRunning && (root.browseError !== "" || (!!root.listing && root.entries.length === 0))
+                    text: root.browseError !== "" ? root.browseError : qsTr("This folder is empty.")
+                    color: root.browseError !== "" ? root.badColor : root.mutedColor
+                    font.pixelSize: 13
+                }
+            }
+            Hint {
+                visible: !!root.listing && root.listing.more > 0
+                text: qsTr("Showing the first %1 items; %2 more are not listed.").arg(root.entries.length).arg(root.listing ? root.listing.more : 0)
+            }
+        }
+
         // The footer bar of MediaFlo's Settings: status on the left, actions on the right.
         Rectangle {
             Layout.fillWidth: true
@@ -730,8 +1015,13 @@ Rectangle {
                     id: status
                     objectName: "courierStatus"
                     readonly property bool result: !root.actionRunning && !root.dirty && root.showAction && root.action.text !== ""
+                                                   && root.action.name !== "browse"
+                    readonly property string place: root.browsing && root.listing
+                        ? (root.listing.path === root.listing.root ? qsTr("%1 · the upload folder").arg(root.listing.path) : root.listing.path)
+                        : ""
                     Layout.fillWidth: true
                     text: root.actionRunning ? (root.action.text || qsTr("Working…"))
+                          : root.browsing ? place
                           : root.dirty ? qsTr("Save to keep your changes.")
                           : result ? root.action.text : root.notice
                     color: result ? (root.action.ok ? root.goodColor : root.badColor) : root.actionRunning ? root.textColor : root.mutedColor
@@ -747,6 +1037,28 @@ Rectangle {
                     Accessible.name: qsTr("Working")
                 }
                 ActionButton {
+                    visible: root.browsing && root.browseRunning
+                    text: qsTr("Cancel")
+                    iconName: "stop"
+                    onClicked: root.host.cancelUploadAction()
+                }
+                ActionButton {
+                    visible: root.browsing
+                    text: qsTr("Back to settings")
+                    onClicked: root.browsing = false
+                }
+                ActionButton {
+                    objectName: "useFolderButton"
+                    visible: root.browsing
+                    text: qsTr("Upload here")
+                    iconName: "check"
+                    primary: true
+                    tip: root.listing ? qsTr("Send uploads to %1").arg(root.listing.path) : ""
+                    enabled: !!root.listing && !root.actionRunning && root.listing.path !== root.listing.root
+                    onClicked: root.useFolder()
+                }
+                ActionButton {
+                    visible: !root.browsing
                     text: root.actionRunning ? qsTr("Cancel") : qsTr("Forget server key")
                     danger: !root.actionRunning
                     iconName: root.actionRunning ? "stop" : "trash"
@@ -755,12 +1067,14 @@ Rectangle {
                     onClicked: root.actionRunning ? root.host.cancelUploadAction() : root.runAction("forget", "")
                 }
                 ActionButton {
+                    visible: !root.browsing
                     text: qsTr("Test connection")
                     iconName: "bolt"
                     enabled: root.supported && !root.actionRunning
                     onClicked: root.runAction("test", qsTr("Testing the connection to %1").arg(hostField.text.trim()))
                 }
                 ActionButton {
+                    visible: !root.browsing
                     text: qsTr("Save")
                     primary: true
                     enabled: root.supported && !root.actionRunning
