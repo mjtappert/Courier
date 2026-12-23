@@ -8,5 +8,6 @@
   "entry": "Courier.qml",
   "upload": "courier.py",
   "updates": "mjtappert/Courier",
-  "tray": true
+  "tray": true,
+  "color": "#7e47d8"
 }
