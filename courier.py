@@ -3,9 +3,21 @@
 MediaFlo loads this file as the plugin's upload adapter and calls, on a worker thread:
 
 - target(options): where files go, for the window to show; fast and offline.
-- upload(files, options, host): send the files; returns what was uploaded and what failed.
+- upload(files, options, host): send the files. When host.background is true (MediaFlo keeps running), Courier signs
+  in, puts them in its transfer queue and returns them as "queued" at once; otherwise it sends them before returning.
 - action(name, options, host): "test" signs in and checks the remote folder; "forget" drops the saved server key;
-  "browse" lists the folder options["browsePath"] (the upload folder when empty) as JSON for the window's browser.
+  "browse" lists the folder options["browsePath"] (the upload folder when empty) as JSON for the window's browser;
+  "download" queues options["downloadPaths"] to download into options["downloadFolder"] for MediaFlo to reprocess;
+  "signin" signs in again, with questions answered, and retries the transfers that could not sign in on their own.
+- query(name, options, host): quick, on the window's thread: the transfer queue's "status", and "pause", "resume",
+  "cancel" and "clear" for some or all transfers.
+- resume(options, host): when MediaFlo starts, carry on with the transfers left unfinished.
+
+The transfer queue sends one file at a time, or up to five (the simultaneous setting), on Courier's own threads. A
+paused or interrupted file goes on from its .part file, and unfinished transfers carry on after a restart.
+
+Downloaded files are remembered. When MediaFlo uploads one again, Courier can delete the original on the server
+(replaceDownloaded) and ask MediaFlo to remove the local copy (removeDownloaded).
 
 `options` are the settings saved in Courier's window. Passwords and passphrases are never in `options`; they live in
 the system keyring and are read with host.secret().
@@ -14,9 +26,12 @@ the system keyring and are read with host.secret().
 import base64
 import hashlib
 import json
+import os
 import posixpath
+import shutil
 import socket
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -25,6 +40,7 @@ DEFAULT_PORT = 22
 # A browsing session stays open between clicks for this long, in seconds, so each folder opens quickly.
 BROWSE_IDLE = 300
 BROWSE_LIMIT = 2000
+MAX_SIMULTANEOUS = 5
 
 
 class Cancelled(Exception):
@@ -56,7 +72,17 @@ def settings(options):
         "folder": folder.rstrip("/") or ("/" if folder.startswith("/") else ""),
         "overwrite": bool(options.get("overwrite")),
         "afterUpload": "delete" if options.get("afterUpload") == "delete" else "keep",
+        "replaceDownloaded": options.get("replaceDownloaded", True) is not False,
+        "removeDownloaded": options.get("removeDownloaded", True) is not False,
+        "simultaneous": simultaneous(options.get("simultaneous")),
     }
+
+
+def simultaneous(value):
+    try:
+        return min(max(int(value), 1), MAX_SIMULTANEOUS)
+    except (TypeError, ValueError):
+        return 1
 
 
 def problem(found):
@@ -364,7 +390,12 @@ def make_folders(sftp, folder, made):
     except FileNotFoundError:
         pass
     make_folders(sftp, posixpath.dirname(folder), made)
-    sftp.mkdir(folder)
+    try:
+        sftp.mkdir(folder)
+    except OSError:
+        # Another transfer may have just made it.
+        if not stat.S_ISDIR(sftp.stat(folder).st_mode or 0):
+            raise
     made.add(folder)
 
 
@@ -384,10 +415,11 @@ def human_speed(rate):
 
 
 class Progress:
-    """Reports how much of the whole batch is uploaded, a few times a second."""
+    """Reports how much of the whole batch is sent, a few times a second."""
 
-    def __init__(self, host, total):
+    def __init__(self, host, total, verb="Uploading"):
         self.host, self.total, self.done = host, max(total, 1), 0
+        self.verb = verb
         self.started = time.monotonic()
         self.last = 0.0
 
@@ -400,18 +432,20 @@ class Progress:
         self.last = now
         moved = self.done + sent
         elapsed = max(now - self.started, 0.001)
-        self.host.report(f"Uploading {name}", min(moved / self.total, 1.0), human_speed(moved / elapsed))
+        self.host.report(f"{self.verb} {name}", min(moved / self.total, 1.0), human_speed(moved / elapsed))
 
 
-def send(connection, entry, root, progress, made):
+def send(connection, entry, root, progress, made, replace=""):
+    """Upload one file. `replace` is a server path the file may replace even with Overwrite off: the original it was
+    downloaded from."""
     sftp, found = connection.sftp, connection.found
     local = Path(entry["path"])
     size = local.stat().st_size
     destination = remote_path(root, entry["relative"])
     make_folders(sftp, posixpath.dirname(destination), made)
     replacing = exists(sftp, destination)
-    if replacing and not found["overwrite"]:
-        raise RuntimeError(f"{destination} is already on the server. Turn on Overwrite in Courier to replace it.")
+    if replacing and not found["overwrite"] and destination != replace:
+        raise RuntimeError(f"{destination} is already on the server. Turn on Replace files already on the server in Courier to replace it.")
     partial = destination + ".part"
     try:
         if exists(sftp, partial):
@@ -436,13 +470,18 @@ def send(connection, entry, root, progress, made):
             pass
         raise
     progress.done += size
+    return destination
 
 
 def upload(files, options, host):
+    if getattr(host, "background", False):
+        return queue_uploads(files, options, host)
     found = settings(options)
     uploaded, errors = [], {}
     total = sum(Path(entry["path"]).stat().st_size for entry in files if Path(entry["path"]).is_file())
     progress = Progress(host, total)
+    downloads = Downloads(host)
+    removing, notes = [], []
     connection = Connection(options, host)
     try:
         connection.__enter__()
@@ -454,8 +493,10 @@ def upload(files, options, host):
         for index, entry in enumerate(files):
             if host.cancelled.is_set():
                 break
+            original = downloads.find(entry.get("source"), found)
             try:
-                send(connection, entry, root, progress, made)
+                destination = send(connection, entry, root, progress, made,
+                                   original["remote"] if original and found["replaceDownloaded"] else "")
                 uploaded.append(entry["path"])
             except Cancelled:
                 errors[entry["path"]] = "cancelled"
@@ -466,8 +507,19 @@ def upload(files, options, host):
                     for rest in files[index + 1:]:
                         errors[rest["path"]] = "the connection to the server was lost"
                     break
-    host.report(f"Uploaded {len(uploaded)} of {len(files)} files to {found['host']}", 1.0)
-    return {"uploaded": uploaded, "errors": errors, "removeLocal": found["afterUpload"] == "delete"}
+                continue
+            if original is None:
+                continue
+            if found["replaceDownloaded"] and original["remote"] != destination:
+                notes += remove_original(connection.sftp, original)
+            if found["removeDownloaded"]:
+                removing.append(entry["path"])
+            downloads.forget(entry["source"])
+    downloads.save()
+    text = f"Uploaded {len(uploaded)} of {len(files)} files to {found['host']}"
+    host.report(f"{text}. {' '.join(notes)}"[:300] if notes else text, 1.0)
+    return {"uploaded": uploaded, "errors": errors,
+            "removeLocal": True if found["afterUpload"] == "delete" else (removing or False)}
 
 
 # Browsing ----------------------------------------------------------------------------------------------------------
@@ -537,8 +589,694 @@ def browse(options, host):
                        "more": max(0, len(entries) - BROWSE_LIMIT)})
 
 
+# Downloading for reprocessing --------------------------------------------------------------------------------------
+
+def server_key(found):
+    return f"{found['user']}@{found['host']}:{found['port']}"
+
+
+class Downloads:
+    """Files downloaded to be reprocessed: each local path and the server file it came from, kept in the plugin's data
+    folder so a reupload can replace the original even after MediaFlo restarts."""
+
+    def __init__(self, host):
+        self.path = Path(host.data_folder) / "downloads.json"
+        try:
+            items = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            items = {}
+        self.items = items if isinstance(items, dict) else {}
+        self.changed = False
+
+    @staticmethod
+    def key(path):
+        return os.path.normcase(os.path.abspath(str(path)))
+
+    def find(self, source, found):
+        item = self.items.get(self.key(source)) if source else None
+        return item if isinstance(item, dict) and item.get("server") == server_key(found) else None
+
+    def add(self, local, remote, found):
+        self.items[self.key(local)] = {"remote": remote, "server": server_key(found)}
+        self.changed = True
+
+    def forget(self, source):
+        if self.items.pop(self.key(source), None) is not None:
+            self.changed = True
+
+    def save(self):
+        if not self.changed:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.items, indent=1), encoding="utf-8")
+        self.changed = False
+
+
+def remove_original(sftp, original):
+    """Delete the server file a reprocessed upload replaces; notes for the status line when it can't be."""
+    try:
+        sftp.remove(original["remote"])
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        return [f"Could not remove the original {original['remote']}: {error}."]
+    return []
+
+
+def prune_remote(sftp, folder, root):
+    """Remove `folder` and the folders above it that are left empty, up to but not including `root`."""
+    root = root.rstrip("/")
+    while folder.startswith(root + "/"):
+        try:
+            if sftp.listdir(folder):
+                return
+            sftp.rmdir(folder)
+        except OSError:
+            return
+        folder = posixpath.dirname(folder)
+
+
+def prune_local(folder, root):
+    """The same on this computer."""
+    try:
+        folder, root = Path(folder).resolve(), Path(root).resolve()
+    except OSError:
+        return
+    while folder != root and root in folder.parents:
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+        folder = folder.parent
+
+
+def download_list(sftp, remote, base, hidden, found_files):
+    """Add (server path, path relative to `base`, size) for the file or folder `remote`, folders with everything
+    inside them."""
+    info = sftp.stat(remote)
+    if not stat.S_ISDIR(info.st_mode or 0):
+        found_files.append((remote, posixpath.relpath(remote, base), info.st_size or 0))
+        return
+    for entry in sorted(sftp.listdir_attr(remote), key=lambda item: item.filename.casefold()):
+        if not hidden and entry.filename.startswith((".", "#", "@")) or entry.filename.endswith(".part"):
+            continue
+        inside = posixpath.join(remote, entry.filename)
+        if is_folder(sftp, remote, entry):
+            download_list(sftp, inside, base, hidden, found_files)
+        else:
+            found_files.append((inside, posixpath.relpath(inside, base), entry.st_size or 0))
+
+
+# Transfers ---------------------------------------------------------------------------------------------------------
+
+CHUNK = 262144
+ACTIVE = ("queued", "running")
+UNFINISHED = ("queued", "running", "paused", "failed")
+# Item fields that only matter while Courier runs; the rest is saved so transfers carry on after a restart.
+RUNTIME = ("rate", "stop", "mark")
+
+
+class Paused(Exception):
+    pass
+
+
+class Quiet:
+    """The host for transfers on Courier's own threads: no one is there to answer questions, and progress shows in the
+    Transfers list instead of a MediaFlo progress bar."""
+    interactive = False
+    background = True
+
+    def __init__(self, host):
+        self._host = host
+        self.memory = host.memory
+        self.cancelled = threading.Event()
+
+    @property
+    def data_folder(self):
+        return self._host.data_folder
+
+    def report(self, *_args, **_kwargs):
+        pass
+
+    def secret(self, name):
+        return self._host.secret(name)
+
+    def ask(self, *_args, **_kwargs):
+        return None
+
+    def choose(self, *_args, **_kwargs):
+        return None
+
+    def activity(self, text):
+        activity = getattr(self._host, "activity", None)
+        if callable(activity):
+            activity(text)
+
+
+def transfers(host):
+    """Courier's one transfer queue, kept in host.memory for as long as MediaFlo runs."""
+    with host.memory.setdefault("transfers-lock", threading.Lock()):
+        queue = host.memory.get("transfers")
+        if queue is None:
+            queue = host.memory["transfers"] = Transfers(host)
+        return queue
+
+
+class Transfers:
+    """Uploads and downloads sent one or more at a time (the simultaneous setting) over one signed-in connection, each
+    worker on its own SFTP channel. Each item can be paused, resumed and cancelled; a paused or interrupted file goes
+    on from its .part file. Unfinished items are saved in the data folder and carry on when MediaFlo starts again."""
+
+    def __init__(self, host):
+        self.host = Quiet(host)
+        self.path = Path(host.data_folder) / "transfers.json"
+        self.lock = threading.RLock()
+        self.talk = threading.Lock()  # for the shared connection's own SFTP channel
+        self.options = {}
+        self.items = []
+        self.finished = []
+        self.workers = 0
+        self.connection = None
+        self.sign_in = ""
+        self.next_id = 1
+        self.saved = 0.0
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if isinstance(data, dict):
+            self.options = data.get("options") if isinstance(data.get("options"), dict) else {}
+            self.finished = [str(path) for path in data.get("finished") or []]
+            for item in data.get("items") or []:
+                if isinstance(item, dict) and item.get("state") in UNFINISHED and item.get("kind") in ("upload", "download"):
+                    item["state"] = "queued" if item["state"] == "running" else item["state"]
+                    self.items.append(item)
+            self.next_id = max([int(item.get("id", 0)) for item in self.items] + [0]) + 1
+
+    # Saving and reporting
+
+    def save(self):
+        with self.lock:
+            items = [{key: value for key, value in item.items() if key not in RUNTIME}
+                     for item in self.items if item["state"] in UNFINISHED]
+            data = {"options": self.options, "finished": self.finished, "items": items}
+            self.saved = time.monotonic()
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            temporary.replace(self.path)
+        except OSError:
+            pass
+
+    def changed(self):
+        self.save()
+        self.show_activity()
+
+    def show_activity(self):
+        with self.lock:
+            active = [item for item in self.items if item["state"] in ACTIVE]
+            if not active:
+                text = ""
+            else:
+                ups = sum(item["kind"] == "upload" for item in active)
+                downs = len(active) - ups
+                parts = ([f"uploading {ups} file{'s' if ups != 1 else ''}"] if ups else []) + \
+                        ([f"downloading {downs} file{'s' if downs != 1 else ''}"] if downs else [])
+                size = sum(item.get("size") or 0 for item in active)
+                done = sum(min(item.get("done") or 0, item.get("size") or 0) for item in active)
+                text = " and ".join(parts)
+                text = text[0].upper() + text[1:] + (f" ({int(done * 100 / size)}%)" if size else "")
+        self.host.activity(text)
+
+    def status(self):
+        with self.lock:
+            items = []
+            for item in self.items:
+                items.append({"id": item["id"], "kind": item["kind"], "state": item["state"],
+                              "name": posixpath.basename(item["remote"]) if item["kind"] == "download" else Path(item["local"]).name,
+                              "local": item["local"], "remote": item["remote"], "size": item.get("size") or 0,
+                              "done": item.get("done") or 0, "error": item.get("error", ""),
+                              "speed": human_speed(item["rate"]) if item["state"] == "running" and item.get("rate") else ""})
+            counts = {state: sum(item["state"] == state for item in self.items)
+                      for state in ("queued", "running", "paused", "failed", "done", "cancelled")}
+            rate = sum(item.get("rate") or 0 for item in self.items if item["state"] == "running")
+            return {"items": items, "counts": counts, "speed": human_speed(rate) if rate else "", "signIn": self.sign_in,
+                    "finished": list(self.finished), "simultaneous": settings(self.options)["simultaneous"]}
+
+    # Adding and controlling
+
+    def add(self, kind, local, remote, **extra):
+        with self.lock:
+            for item in self.items:
+                if item["kind"] == kind and item["local"] == local and item["state"] in UNFINISHED:
+                    item.update(extra, remote=remote, state="queued", error="")
+                    return item
+            item = {"id": self.next_id, "kind": kind, "local": local, "remote": remote, "state": "queued", "size": 0,
+                    "done": 0, "started": False, "error": "", **extra}
+            self.next_id += 1
+            self.items.append(item)
+            return item
+
+    def control(self, name, ids=None):
+        """Pause, resume, cancel or (for finished ones) clear the items with these ids, or all of them."""
+        wanted = None if ids is None else {int(identifier) for identifier in ids}
+        cleanup = []
+        with self.lock:
+            for item in list(self.items):
+                if wanted is not None and item["id"] not in wanted:
+                    continue
+                state = item["state"]
+                if name == "pause" and state in ACTIVE:
+                    if state == "running":
+                        item["stop"] = "pause"
+                    else:
+                        item["state"] = "paused"
+                elif name == "resume" and state in ("paused", "failed"):
+                    item.update(state="queued", error="")
+                elif name == "resume" and state == "running" and item.get("stop") == "pause":
+                    item.pop("stop")
+                elif name == "cancel" and state in UNFINISHED:
+                    if state == "running":
+                        item["stop"] = "cancel"
+                    else:
+                        item["state"] = "cancelled"
+                        cleanup.append(item)
+                elif name == "clear" and state in ("done", "cancelled"):
+                    self.items.remove(item)
+            if name == "resume":
+                self.sign_in = ""
+        for item in cleanup:
+            self.discard(item, None)
+        self.changed()
+        if name == "resume":
+            self.start()
+
+    def discard(self, item, sftp):
+        """Delete what a cancelled transfer left behind."""
+        if item["kind"] == "download":
+            partial(Path(item["local"])).unlink(missing_ok=True)
+            return
+        if sftp is None:
+            connection = self.connection
+            if not alive(connection):
+                return
+            with self.talk:
+                try:
+                    connection.sftp.remove(item["remote"] + ".part")
+                except OSError:
+                    pass
+            return
+        try:
+            sftp.remove(item["remote"] + ".part")
+        except OSError:
+            pass
+
+    def taken(self, files):
+        with self.lock:
+            gone = {str(path) for path in files}
+            self.finished = [path for path in self.finished if path not in gone]
+        self.save()
+
+    # Connecting
+
+    def connect(self, options, host):
+        """The shared connection, signed in now with `host`, who may be able to answer questions."""
+        found = settings(options)
+        with self.lock:
+            self.options = dict(options)
+            connection = self.connection
+        if alive(connection) and server_key(connection.found) == server_key(found) and connection.found["folder"] == found["folder"]:
+            return connection
+        if connection is not None:
+            connection.close()
+        connection = Connection(options, host)
+        try:
+            connection.__enter__()
+        except Cancelled:
+            raise RuntimeError("signing in was cancelled") from None
+        connection.host = self.host
+        with self.lock:
+            self.connection = connection
+            self.sign_in = ""
+        return connection
+
+    def channel(self):
+        """An SFTP channel of its own for a worker, signing in again without questions when the connection dropped."""
+        with self.talk:
+            connection = self.connection
+            if not alive(connection):
+                connection = self.connect(self.options, self.host)
+            sftp = connection.transport.open_sftp_client()
+            sftp.get_channel().settimeout(TIMEOUT * 3)
+            return sftp, connection.root()
+
+    # Working
+
+    def start(self):
+        with self.lock:
+            wanted = min(settings(self.options)["simultaneous"], sum(item["state"] == "queued" for item in self.items))
+            starting = max(0, wanted - self.workers)
+            self.workers += starting
+        for _ in range(starting):
+            threading.Thread(target=self.work, name="Courier transfers", daemon=True).start()
+        self.show_activity()
+
+    def next_item(self):
+        with self.lock:
+            if self.workers > settings(self.options)["simultaneous"]:
+                return None
+            for item in self.items:
+                if item["state"] == "queued":
+                    item.update(state="running", error="", rate=0.0, mark=(time.monotonic(), item.get("done") or 0))
+                    return item
+            return None
+
+    def work(self):
+        sftp = root = None
+        try:
+            while True:
+                item = self.next_item()
+                if item is None:
+                    return
+                self.changed()
+                try:
+                    if sftp is None or sftp.get_channel().closed:
+                        sftp, root = self.channel()
+                    if item["kind"] == "upload":
+                        self.put(sftp, item)
+                    else:
+                        self.get(sftp, item)
+                    item["state"] = "done"
+                except Paused:
+                    item["state"] = "paused"
+                except Cancelled:
+                    self.discard(item, sftp)
+                    item["state"] = "cancelled"
+                except Exception as error:
+                    message = str(error) or type(error).__name__
+                    item.update(state="failed", error=message)
+                    if sftp is None:
+                        self.fail_all(message)
+                        return
+                    if sftp.get_channel().closed or not alive(self.connection):
+                        sftp = None
+                finally:
+                    item.pop("stop", None)
+                    item["rate"] = 0.0
+                self.changed()
+        finally:
+            if sftp is not None:
+                sftp.close()
+            with self.lock:
+                self.workers -= 1
+                idle = self.workers == 0
+            if idle:
+                self.settle()
+
+    def fail_all(self, message):
+        """Signing in without anyone to answer failed: stop until someone signs in from Courier's window."""
+        with self.lock:
+            for item in self.items:
+                if item["state"] == "queued":
+                    item.update(state="failed", error=message)
+            self.sign_in = message
+
+    def settle(self):
+        """With nothing left to send, close the connection and start any work added meanwhile."""
+        with self.lock:
+            pending = any(item["state"] == "queued" for item in self.items)
+            connection = None if pending else self.connection
+            if not pending:
+                self.connection = None
+        if connection is not None:
+            with self.talk:
+                connection.close()
+        self.changed()
+        if pending:
+            self.start()
+
+    def moved(self, item, count):
+        item["done"] = (item.get("done") or 0) + count
+        stop = item.get("stop")
+        if stop == "pause":
+            raise Paused()
+        if stop == "cancel":
+            raise Cancelled()
+        now = time.monotonic()
+        started, done = item.get("mark") or (now, 0)
+        if now - started >= 1.0:
+            item["rate"] = (item["done"] - done) / (now - started)
+            item["mark"] = (now, item["done"])
+            self.show_activity()
+            if now - self.saved >= 5:
+                self.save()
+
+    def put(self, sftp, item):
+        found = settings(self.options)
+        local = Path(item["local"])
+        if not local.is_file():
+            raise RuntimeError(f"{local} is no longer on this computer.")
+        size = item["size"] = local.stat().st_size
+        destination = item["remote"]
+        make_folders(sftp, posixpath.dirname(destination), set())
+        replacing = exists(sftp, destination)
+        if replacing and not found["overwrite"] and destination != item.get("replace"):
+            raise RuntimeError(f"{destination} is already on the server. Turn on Replace files already on the server in Courier to replace it.")
+        part = destination + ".part"
+        offset = 0
+        if item.get("started"):
+            try:
+                offset = sftp.stat(part).st_size or 0
+            except OSError:
+                offset = 0
+        offset = offset if offset <= size else 0
+        item.update(started=True, done=offset, mark=(time.monotonic(), offset))
+        with local.open("rb") as source, sftp.open(part, "r+b" if offset else "wb") as target:
+            target.set_pipelined(True)
+            source.seek(offset)
+            target.seek(offset)
+            while chunk := source.read(CHUNK):
+                target.write(chunk)
+                self.moved(item, len(chunk))
+        written = sftp.stat(part).st_size
+        if written != size:
+            sftp.remove(part)
+            item["started"] = False
+            raise RuntimeError(f"The server had {written} of {size} bytes; Resume sends it again.")
+        if replacing:
+            try:
+                sftp.posix_rename(part, destination)
+            except OSError:
+                sftp.remove(destination)
+                sftp.rename(part, destination)
+        else:
+            sftp.rename(part, destination)
+        self.uploaded(sftp, item, found)
+
+    def uploaded(self, sftp, item, found):
+        original = item.get("replace") or ""
+        if original and found["replaceDownloaded"] and original != item["remote"]:
+            notes = remove_original(sftp, {"remote": original})
+            if notes:
+                item["error"] = notes[0]
+            elif item.get("remoteRoot"):
+                prune_remote(sftp, posixpath.dirname(original), item["remoteRoot"])
+        if item.get("source"):
+            with self.lock:
+                downloads = Downloads(self.host)
+                downloads.forget(item["source"])
+                downloads.save()
+        if item.get("removeAfter"):
+            Path(item["local"]).unlink(missing_ok=True)
+            if item.get("root"):
+                prune_local(Path(item["local"]).parent, item["root"])
+
+    def get(self, sftp, item):
+        local = Path(item["local"])
+        size = item["size"] = sftp.stat(item["remote"]).st_size or 0
+        if local.exists():
+            if local.is_file() and local.stat().st_size == size:
+                item["done"] = size
+                self.downloaded(item)
+                return
+            raise RuntimeError(f"{local} is already on this computer.")
+        part = partial(local)
+        offset = part.stat().st_size if item.get("started") and part.is_file() else 0
+        offset = offset if offset <= size else 0
+        item.update(started=True, done=offset, mark=(time.monotonic(), offset))
+        local.parent.mkdir(parents=True, exist_ok=True)
+        with sftp.open(item["remote"], "rb") as source, part.open("r+b" if offset else "wb") as target:
+            source.seek(offset)
+            target.seek(offset)
+            target.truncate()
+            source.prefetch(size)
+            while chunk := source.read(CHUNK):
+                target.write(chunk)
+                self.moved(item, len(chunk))
+        if part.stat().st_size != size:
+            part.unlink(missing_ok=True)
+            item["started"] = False
+            raise RuntimeError(f"Only {part.stat().st_size if part.exists() else 0} of {size} bytes arrived; Resume "
+                               "fetches it again.")
+        part.replace(local)
+        self.downloaded(item)
+
+    def downloaded(self, item):
+        with self.lock:
+            downloads = Downloads(self.host)
+            downloads.add(item["local"], item["remote"], settings(self.options))
+            downloads.save()
+            self.finished.append(item["local"])
+
+
+def alive(connection):
+    return connection is not None and connection.transport is not None and connection.transport.is_active()
+
+
+def partial(local):
+    return local.with_name(local.name + ".part")
+
+
+def queue_uploads(files, options, host):
+    """Hand the files to the transfer queue, signed in first while someone may be there to answer, and return at once:
+    MediaFlo carries on while Courier sends them."""
+    found = settings(options)
+    queue = transfers(host)
+    connection = queue.connect(options, host)
+    with queue.talk:
+        root = connection.root()
+    downloads = Downloads(host)
+    queued, errors = [], {}
+    for entry in files:
+        try:
+            destination = remote_path(root, entry["relative"])
+        except RuntimeError as error:
+            errors[entry["path"]] = str(error)
+            continue
+        original = downloads.find(entry.get("source"), found)
+        reprocessed = original is not None
+        queue.add("upload", entry["path"], destination,
+                  replace=original["remote"] if reprocessed and found["replaceDownloaded"] else "",
+                  source=entry.get("source", "") if reprocessed else "", remoteRoot=root,
+                  root=entry.get("root", ""),
+                  removeAfter=bool(found["afterUpload"] == "delete" or entry.get("staged")
+                                   or (reprocessed and found["removeDownloaded"])))
+        queued.append(entry["path"])
+    queue.changed()
+    queue.start()
+    host.report(f"Courier is sending {len(queued)} file{'s' if len(queued) != 1 else ''} to {found['host']}", 1.0)
+    return {"uploaded": [], "queued": queued, "errors": errors, "removeLocal": False}
+
+
+def download(options, host):
+    """Queue options["downloadPaths"] (server files and folders) to download into options["downloadFolder"], as JSON
+    {"queued": count, "folder", "errors": {server path: error}}. Files under the upload folder keep their folders
+    relative to it, so MediaFlo sees the same collection; others keep the folder chosen and what is inside it. Each file
+    is remembered, so uploading it again can replace the original on the server."""
+    paths, folder = download_request(options)
+    queue = transfers(host)
+    host.report("Finding the files to download…", 0.0)
+    wanted, errors = wanted_files(queue, paths, options, host)
+    for remote, relative, size in wanted:
+        try:
+            local = folder.joinpath(*Path(remote_path("/", relative)).parts[1:])
+        except RuntimeError as error:
+            errors[remote] = str(error)
+            continue
+        queue.add("download", str(local), remote, size=size)
+    queue.changed()
+    queue.start()
+    text = f"Downloading {len(wanted)} file{'s' if len(wanted) != 1 else ''} to {folder}"
+    host.report(text, 1.0)
+    return json.dumps({"queued": len(wanted), "folder": str(folder), "errors": errors})
+
+
+def download_request(options):
+    """The server paths and local folder a download or its summary is for."""
+    paths = [posixpath.normpath(str(path)) for path in options.get("downloadPaths") or [] if str(path).strip()]
+    folder = Path(str(options.get("downloadFolder") or "")).expanduser()
+    if not paths:
+        raise RuntimeError("Choose files or folders to download first.")
+    if not str(options.get("downloadFolder") or "").strip() or not folder.is_dir():
+        raise RuntimeError("Choose a folder on this computer to download to.")
+    return paths, folder
+
+
+def wanted_files(queue, paths, options, host):
+    """Every file under `paths` on the server, as (server path, path relative to where it lands, size), and the
+    paths that could not be opened."""
+    connection = queue.connect(options, host)
+    wanted, errors = [], {}
+    with queue.talk:
+        root = connection.root()
+        for remote in paths:
+            base = root if remote.startswith(root.rstrip("/") + "/") else posixpath.dirname(remote)
+            try:
+                download_list(connection.sftp, remote, base, bool(options.get("browseHidden")), wanted)
+            except OSError as error:
+                errors[remote] = f"Could not open it: {error}"
+    return wanted, errors
+
+
+def measure(options, host):
+    """What downloading options["downloadPaths"] would bring, before anything is queued, as JSON {"files", "bytes",
+    "picked", "folder", "free", "errors"}: folders are counted with everything inside them, and "free" is the space
+    left where the files go, or -1 when it can't be read."""
+    paths, folder = download_request(options)
+    host.report("Counting the files to download…", 0.0)
+    wanted, errors = wanted_files(transfers(host), paths, options, host)
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        free = -1
+    host.report("Counted the files to download.", 1.0)
+    return json.dumps({"files": len(wanted), "bytes": sum(size for _, _, size in wanted), "picked": len(paths),
+                       "folder": str(folder), "free": free, "errors": errors})
+
+
+def resume(options, host):
+    """MediaFlo started: carry on with the transfers left unfinished."""
+    queue = transfers(host)
+    with queue.lock:
+        queue.options = dict(options) if settings(options)["host"] else queue.options
+    queue.start()
+
+
+def query(name, options, host):
+    """Quick questions from Courier's window: "status" as JSON; "pause", "resume", "cancel" and "clear" for
+    options["ids"] or, without it, every transfer; "taken" when MediaFlo has the downloaded options["files"]."""
+    queue = transfers(host)
+    if settings(options)["host"]:
+        with queue.lock:
+            queue.options = {**queue.options, **options}
+    if name in ("pause", "resume", "cancel", "clear"):
+        ids = options.get("ids")
+        queue.control(name, None if ids is None else list(ids))
+    elif name == "taken":
+        queue.taken(options.get("files") or [])
+    elif name == "simultaneous":
+        queue.start()
+    elif name != "status":
+        raise RuntimeError(f"Unknown query: {name}")
+    return json.dumps(queue.status())
+
+
 def action(name, options, host):
     found = settings(options)
+    if name in ("download", "measure"):
+        try:
+            return (download if name == "download" else measure)(options, host)
+        except Cancelled:
+            raise RuntimeError("Cancelled.")
+    if name == "signin":
+        queue = transfers(host)
+        try:
+            queue.connect(options, host)
+        except Cancelled:
+            raise RuntimeError("Cancelled.")
+        queue.control("resume", [item["id"] for item in queue.items if item["state"] == "failed"])
+        return f"Signed in to {found['host']}. The transfers carry on."
     if name == "browse":
         try:
             return browse(options, host)
