@@ -1447,6 +1447,29 @@ Rectangle {
                     Hint {
                         text: qsTr("Downloads go to the folder Automation watches, so they are processed and uploaded again by themselves, or else to MediaFlo's default folder. Files from the upload folder keep their folders, so MediaFlo sees the same collection.")
                     }
+
+                Card {
+                    visible: !!root.job.app && root.job.app.supported === true
+                    title: qsTr("Open as an app")
+                    description: qsTr("Add Courier to your app launcher to open it on its own, without the MediaFlo window. MediaFlo waits in the system tray meanwhile.")
+                    FormSwitch {
+                        id: appSwitch
+                        setting: false
+                        Layout.fillWidth: true
+                        text: qsTr("Courier in the app launcher")
+                        checked: !!root.job.app && root.job.app.added === true
+                        onToggled: {
+                            const problem = root.host.setAppLauncher(checked)
+                            appProblem.text = problem
+                            checked = Qt.binding(() => !!root.job.app && root.job.app.added === true)
+                        }
+                    }
+                    Hint {
+                        id: appProblem
+                        visible: text !== ""
+                        color: root.warnColor
+                    }
+                }
                 }
             }
         }
