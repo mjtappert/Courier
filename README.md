@@ -24,7 +24,7 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
 4. Click **Test connection**. The first time, Courier shows the server's key fingerprint and asks whether to trust it
    once or always. Compare it with the server's (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`).
 5. In MediaFlo's main window, click the target beside **Move to** (it becomes **Upload to**) and pick the SFTP server.
-   The target turns purple and says **SFTP**, so it is always clear files are leaving this computer.
+   The target shows a server icon and a purple **SFTP** badge, so it is always clear files are leaving this computer.
 
 On a Synology NAS, turn on SFTP in **Control Panel → File Services → FTP → SFTP**. Its top folder `/` only lists the
 shared folders and cannot be written to, so upload into a shared folder such as `/video` or `/homes/<user>`. If a folder
