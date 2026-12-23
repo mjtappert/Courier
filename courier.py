@@ -65,6 +65,7 @@ def settings(options):
     folder = str(options.get("folder") or "").strip()
     return {
         "host": str(options.get("host") or "").strip(),
+        "profileId": str(options.get("profileId") or ""),
         "port": port,
         "user": str(options.get("user") or "").strip(),
         "auth": str(options.get("auth") or "password"),
@@ -110,7 +111,23 @@ def target(options):
     found = settings(options)
     if problem(found):
         return {"kind": "SFTP", "label": "Courier is not set up", "ready": False}
-    return {"kind": "SFTP", "label": address(found), "ready": True}
+    label = address(found)
+    if options.get("profileName"):
+        label = f"{options['profileName']} — {label}"
+    return {"kind": "SFTP", "label": label, "ready": True}
+
+
+def targets(options):
+    """Only configured connections opted into MediaFlo's Move To menu."""
+    profiles = options.get("profiles")
+    if profiles is None:
+        return {"": options} if not problem(settings(options)) else {}
+    return {entry["profileId"]: entry for entry in profiles
+            if entry.get("showInMoveTo") and not problem(settings(entry))}
+
+
+def secret_name(found, name):
+    return f"{name}-{found['profileId']}" if found["profileId"] else name
 
 
 # Server keys -------------------------------------------------------------------------------------------------------
@@ -208,7 +225,7 @@ def load_key(paramiko, found, host):
     path = Path(found["keyFile"]).expanduser()
     if not path.is_file():
         raise RuntimeError(f"The key file {path} does not exist.")
-    passphrase = host.secret("passphrase") or None
+    passphrase = host.secret(secret_name(found, "passphrase")) or None
     try:
         return paramiko.PKey.from_path(path, passphrase.encode() if passphrase else None)
     except (paramiko.PasswordRequiredException, TypeError):
@@ -231,7 +248,7 @@ def load_key(paramiko, found, host):
 def interactive_handler(found, host):
     """Answers the server's keyboard-interactive prompts: the saved password for a password prompt, and anything else,
     such as a one-time code, typed by the user."""
-    password = host.secret("password")
+    password = host.secret(secret_name(found, "password"))
     used = {"password": False}
 
     def handler(title, instructions, prompts):
@@ -257,7 +274,7 @@ def sign_in(paramiko, transport, found, host):
     user = found["user"]
     remaining = None
     if found["auth"] == "password":
-        password = ask_secret(host, "password", "Password", f"Password for {user}@{found['host']}:")
+        password = ask_secret(host, secret_name(found, "password"), "Password", f"Password for {user}@{found['host']}:")
         if not password:
             raise RuntimeError("No password is saved. Enter it in Courier and save.")
         remaining = transport.auth_password(user, password)
@@ -528,7 +545,7 @@ def browse_connection(options, host):
     """A signed-in connection kept in host.memory between browse requests, reopened when settings change, the
     server dropped it, or it sat idle."""
     found = settings(options)
-    key = (found["host"], found["port"], found["user"], found["auth"], found["keyFile"])
+    key = connection_key(found)
     kept = host.memory.get("browse")
     if kept is not None:
         connection, kept_key, used = kept
@@ -595,6 +612,10 @@ def server_key(found):
     return f"{found['user']}@{found['host']}:{found['port']}"
 
 
+def connection_key(found):
+    return tuple(found[key] for key in ("profileId", "host", "port", "user", "auth", "keyFile"))
+
+
 class Downloads:
     """Files downloaded to be reprocessed: each local path and the server file it came from, kept in the plugin's data
     folder so a reupload can replace the original even after MediaFlo restarts."""
@@ -614,10 +635,11 @@ class Downloads:
 
     def find(self, source, found):
         item = self.items.get(self.key(source)) if source else None
-        return item if isinstance(item, dict) and item.get("server") == server_key(found) else None
+        return item if (isinstance(item, dict) and item.get("server") == server_key(found)
+                        and item.get("profileId", "") == found["profileId"]) else None
 
     def add(self, local, remote, found):
-        self.items[self.key(local)] = {"remote": remote, "server": server_key(found)}
+        self.items[self.key(local)] = {"remote": remote, "server": server_key(found), "profileId": found["profileId"]}
         self.changed = True
 
     def forget(self, source):
@@ -751,6 +773,7 @@ class Transfers:
         self.host = Quiet(host)
         self.path = Path(host.data_folder) / "transfers.json"
         self.lock = threading.RLock()
+        self.submit = threading.Lock()
         self.talk = threading.Lock()  # for the shared connection's own SFTP channel
         self.options = {}
         self.items = []
@@ -822,7 +845,8 @@ class Transfers:
                       for state in ("queued", "running", "paused", "failed", "done", "cancelled")}
             rate = sum(item.get("rate") or 0 for item in self.items if item["state"] == "running")
             return {"items": items, "counts": counts, "speed": human_speed(rate) if rate else "", "signIn": self.sign_in,
-                    "finished": list(self.finished), "simultaneous": settings(self.options)["simultaneous"]}
+                    "finished": list(self.finished), "simultaneous": settings(self.options)["simultaneous"],
+                    "profileId": self.options.get("profileId", ""), "submitting": self.submit.locked()}
 
     # Adding and controlling
 
@@ -904,9 +928,15 @@ class Transfers:
         """The shared connection, signed in now with `host`, who may be able to answer questions."""
         found = settings(options)
         with self.lock:
-            self.options = dict(options)
+            current = settings(self.options)
+            if self.workers or any(item["state"] in UNFINISHED for item in self.items):
+                if (connection_key(found), found["folder"]) != (connection_key(current), current["folder"]):
+                    raise RuntimeError("Finish or cancel Courier's current transfers before using another connection.")
+                options = self.options
             connection = self.connection
-        if alive(connection) and server_key(connection.found) == server_key(found) and connection.found["folder"] == found["folder"]:
+        if alive(connection) and connection_key(connection.found) == connection_key(found) and connection.found["folder"] == found["folder"]:
+            with self.lock:
+                self.options = dict(options)
             return connection
         if connection is not None:
             connection.close()
@@ -917,6 +947,7 @@ class Transfers:
             raise RuntimeError("signing in was cancelled") from None
         connection.host = self.host
         with self.lock:
+            self.options = dict(options)
             self.connection = connection
             self.sign_in = ""
         return connection
@@ -1141,8 +1172,13 @@ def partial(local):
 def queue_uploads(files, options, host):
     """Hand the files to the transfer queue, signed in first while someone may be there to answer, and return at once:
     MediaFlo carries on while Courier sends them."""
-    found = settings(options)
     queue = transfers(host)
+    with queue.submit:
+        return add_uploads(queue, files, options, host)
+
+
+def add_uploads(queue, files, options, host):
+    found = settings(options)
     connection = queue.connect(options, host)
     with queue.talk:
         root = connection.root()
@@ -1174,8 +1210,13 @@ def download(options, host):
     {"queued": count, "folder", "errors": {server path: error}}. Files under the upload folder keep their folders
     relative to it, so MediaFlo sees the same collection; others keep the folder chosen and what is inside it. Each file
     is remembered, so uploading it again can replace the original on the server."""
-    paths, folder = download_request(options)
     queue = transfers(host)
+    with queue.submit:
+        return add_downloads(queue, options, host)
+
+
+def add_downloads(queue, options, host):
+    paths, folder = download_request(options)
     host.report("Finding the files to download…", 0.0)
     wanted, errors = wanted_files(queue, paths, options, host)
     for remote, relative, size in wanted:
@@ -1207,15 +1248,19 @@ def wanted_files(queue, paths, options, host):
     """Every file under `paths` on the server, as (server path, path relative to where it lands, size), and the
     paths that could not be opened."""
     connection = queue.connect(options, host)
-    wanted, errors = [], {}
     with queue.talk:
-        root = connection.root()
-        for remote in paths:
-            base = root if remote.startswith(root.rstrip("/") + "/") else posixpath.dirname(remote)
-            try:
-                download_list(connection.sftp, remote, base, bool(options.get("browseHidden")), wanted)
-            except OSError as error:
-                errors[remote] = f"Could not open it: {error}"
+        return list_downloads(connection, paths, options)
+
+
+def list_downloads(connection, paths, options):
+    wanted, errors = [], {}
+    root = connection.root()
+    for remote in paths:
+        base = root if remote.startswith(root.rstrip("/") + "/") else posixpath.dirname(remote)
+        try:
+            download_list(connection.sftp, remote, base, bool(options.get("browseHidden")), wanted)
+        except OSError as error:
+            errors[remote] = f"Could not open it: {error}"
     return wanted, errors
 
 
@@ -1225,7 +1270,7 @@ def measure(options, host):
     left where the files go, or -1 when it can't be read."""
     paths, folder = download_request(options)
     host.report("Counting the files to download…", 0.0)
-    wanted, errors = wanted_files(transfers(host), paths, options, host)
+    wanted, errors = list_downloads(browse_connection(options, host), paths, options)
     try:
         free = shutil.disk_usage(folder).free
     except OSError:
@@ -1235,11 +1280,9 @@ def measure(options, host):
                        "folder": str(folder), "free": free, "errors": errors})
 
 
-def resume(options, host):
-    """MediaFlo started: carry on with the transfers left unfinished."""
+def resume(_options, host):
+    """Resume using the queue's saved connection, not MediaFlo's current menu choice."""
     queue = transfers(host)
-    with queue.lock:
-        queue.options = dict(options) if settings(options)["host"] else queue.options
     queue.start()
 
 
@@ -1247,15 +1290,21 @@ def query(name, options, host):
     """Quick questions from Courier's window: "status" as JSON; "pause", "resume", "cancel" and "clear" for
     options["ids"] or, without it, every transfer; "taken" when MediaFlo has the downloaded options["files"]."""
     queue = transfers(host)
-    if settings(options)["host"]:
-        with queue.lock:
-            queue.options = {**queue.options, **options}
     if name in ("pause", "resume", "cancel", "clear"):
         ids = options.get("ids")
-        queue.control(name, None if ids is None else list(ids))
+        # A submission can be waiting for a sign-in prompt on the UI thread.
+        if not queue.submit.acquire(blocking=False):
+            raise RuntimeError("Wait for Courier to finish setting up the transfer and try again.")
+        try:
+            queue.control(name, None if ids is None else list(ids))
+        finally:
+            queue.submit.release()
     elif name == "taken":
         queue.taken(options.get("files") or [])
     elif name == "simultaneous":
+        with queue.lock:
+            if connection_key(settings(options)) == connection_key(settings(queue.options)):
+                queue.options["simultaneous"] = simultaneous(options.get("simultaneous"))
         queue.start()
     elif name != "status":
         raise RuntimeError(f"Unknown query: {name}")
@@ -1272,10 +1321,11 @@ def action(name, options, host):
     if name == "signin":
         queue = transfers(host)
         try:
-            queue.connect(options, host)
+            with queue.submit:
+                queue.connect(options, host)
+                queue.control("resume", [item["id"] for item in queue.items if item["state"] == "failed"])
         except Cancelled:
             raise RuntimeError("Cancelled.")
-        queue.control("resume", [item["id"] for item in queue.items if item["state"] == "failed"])
         return f"Signed in to {found['host']}. The transfers carry on."
     if name == "browse":
         try:

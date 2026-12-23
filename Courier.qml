@@ -18,8 +18,14 @@ Rectangle {
     readonly property var hostTheme: typeof theme === "undefined" ? null : theme // qmllint disable unqualified
     readonly property var hostIcons: typeof icons === "undefined" ? ({}) : icons // qmllint disable unqualified
     readonly property var job: host ? host.state : ({})
-    readonly property bool supported: job.canUpload === true
     readonly property var saved: job.pluginSettings || ({})
+    readonly property bool multipleConnections: job.uploadTargets === true
+    readonly property bool supported: job.canUpload === true && (multipleConnections || saved.profiles === undefined)
+    readonly property var connections: saved.profiles ?? (saved.host || saved.user
+        ? [Object.assign({ profileId: "", profileName: qsTr("Existing connection"), showInMoveTo: true }, saved)] : [])
+    property string connectionId: ""
+    readonly property bool selectedForUpload: job.uploadSelected && (!multipleConnections
+        || ((job.uploadTarget ?? "") === connectionId && connections.some(entry => entry.profileId === connectionId && entry.showInMoveTo)))
     readonly property var action: job.uploadAction || ({ name: "", running: false, ok: true, text: "" })
     readonly property bool actionRunning: action.running === true
     readonly property bool wide: width >= 620
@@ -96,13 +102,26 @@ Rectangle {
 
     SystemPalette { id: systemColors }
 
+    function secretName(name) {
+        return connectionId === "" ? name : name + "-" + connectionId
+    }
+
     function refreshSecrets() {
-        passwordSaved = supported && host.hasSecret("password")
-        passphraseSaved = supported && host.hasSecret("passphrase")
+        passwordSaved = supported && host.hasSecret(secretName("password"))
+        passphraseSaved = supported && host.hasSecret(secretName("passphrase"))
+    }
+
+    function forgetSecret(name) {
+        if (!host.saveSecret(secretName(name), "")) {
+            notice = qsTr("Could not remove the secret from the system keyring.")
+            return false
+        }
+        refreshSecrets()
+        return true
     }
 
     function form() {
-        return {
+        const values = {
             host: hostField.text.trim(),
             port: portField.text.trim() || "22",
             user: userField.text.trim(),
@@ -115,33 +134,105 @@ Rectangle {
             replaceDownloaded: replaceSwitch.checked,
             removeDownloaded: removeDownloadedSwitch.checked
         }
+        return multipleConnections ? Object.assign(values, { profileId: connectionId,
+            profileName: connectionName.text.trim(), showInMoveTo: showInMoveTo.checked }) : values
     }
 
-    function loadForm() {
-        hostField.text = saved.host || ""
-        portField.text = saved.port ? String(saved.port) : "22"
-        userField.text = saved.user || ""
-        authChoice.currentIndex = Math.max(0, authChoice.indexOfValue(saved.auth || "password"))
-        keyField.text = saved.keyFile || ""
-        folderField.text = saved.folder || ""
-        overwriteSwitch.checked = saved.overwrite === true
-        afterChoice.currentIndex = Math.max(0, afterChoice.indexOfValue(saved.afterUpload || "keep"))
-        simultaneousChoice.currentIndex = Math.max(0, simultaneousChoice.indexOfValue(Number(saved.simultaneous) || 1))
-        replaceSwitch.checked = saved.replaceDownloaded !== false
-        removeDownloadedSwitch.checked = saved.removeDownloaded !== false
+    function loadForm(options, id) {
+        connectionId = id ?? options.profileId ?? ""
+        connectionName.text = options.profileName || ""
+        showInMoveTo.checked = options.showInMoveTo !== false
+        hostField.text = options.host || ""
+        portField.text = options.port ? String(options.port) : "22"
+        userField.text = options.user || ""
+        authChoice.currentIndex = Math.max(0, authChoice.indexOfValue(options.auth || "password"))
+        keyField.text = options.keyFile || ""
+        folderField.text = options.folder || ""
+        overwriteSwitch.checked = options.overwrite === true
+        afterChoice.currentIndex = Math.max(0, afterChoice.indexOfValue(options.afterUpload || "keep"))
+        simultaneousChoice.currentIndex = Math.max(0, simultaneousChoice.indexOfValue(Number(options.simultaneous) || 1))
+        replaceSwitch.checked = options.replaceDownloaded !== false
+        removeDownloadedSwitch.checked = options.removeDownloaded !== false
+        passwordField.text = ""
+        passphraseField.text = ""
+        notice = ""
+        showAction = false
         dirty = false
+        refreshSecrets()
+    }
+
+    function restoreConnection() {
+        if (!multipleConnections)
+            loadForm(saved)
+        else {
+            const existing = connections.find(entry => entry.profileId === connectionId) ?? connections[0]
+            if (existing || saved.profiles === undefined)
+                loadForm(existing ?? saved)
+            else
+                loadForm({}, nextConnectionId())
+        }
+    }
+
+    function nextConnectionId() {
+        return "p" + ((saved.profileSerial ?? 0) + 1)
+    }
+
+    function removeConnection() {
+        if (!queryTransfers("status")) {
+            notice = qsTr("Could not check the transfer queue. Try again before removing the connection.")
+            return
+        }
+        if (transferState.submitting || (unfinishedTransfers > 0 && transferState.profileId === connectionId)) {
+            notice = qsTr("Finish or cancel this connection's transfers before removing it.")
+            return
+        }
+        if ((passwordSaved && !forgetSecret("password")) || (passphraseSaved && !forgetSecret("passphrase")))
+            return
+        if (!host.savePluginSettings({ profiles: connections.filter(entry => entry.profileId !== connectionId),
+                                       profileSerial: saved.profileSerial ?? 0 })) {
+            notice = qsTr("Could not remove the connection.")
+            return
+        }
+        restoreConnection()
+        notice = qsTr("Connection removed.")
     }
 
     function save() {
-        if (!supported || !host.savePluginSettings(form()))
+        if (!supported)
             return false
+        const values = form()
+        if (multipleConnections && (values.profileName === "" || values.host === "" || values.user === "")) {
+            notice = qsTr("Enter a connection name, server address, and user name.")
+            return false
+        }
         if (passwordField.text !== "") {
-            host.saveSecret("password", passwordField.text)
+            if (!host.saveSecret(secretName("password"), passwordField.text)) {
+                notice = qsTr("Could not save the password in the system keyring.")
+                return false
+            }
             passwordField.text = ""
         }
         if (passphraseField.text !== "") {
-            host.saveSecret("passphrase", passphraseField.text)
+            if (!host.saveSecret(secretName("passphrase"), passphraseField.text)) {
+                notice = qsTr("Could not save the passphrase in the system keyring.")
+                return false
+            }
             passphraseField.text = ""
+        }
+        let next = values
+        if (multipleConnections) {
+            const profiles = Array.from(connections)
+            const index = profiles.findIndex(entry => entry.profileId === connectionId)
+            if (index < 0)
+                profiles.push(values)
+            else
+                profiles[index] = values
+            const serial = connectionId === "" ? 0 : Number(connectionId.substring(1))
+            next = { profiles, profileSerial: Math.max(saved.profileSerial ?? 0, serial) }
+        }
+        if (!host.savePluginSettings(next)) {
+            notice = qsTr("Could not save the connection.")
+            return false
         }
         refreshSecrets()
         dirty = false
@@ -243,10 +334,23 @@ Rectangle {
         if (menuRequest.serial <= handledRequest)
             return
         handledRequest = menuRequest.serial
-        if (menuRequest.id === "browse")
+        if (menuRequest.id === "browse" && (!multipleConnections || selectUploadConnection()))
             browseTo("")
         if (menuRequest.id === "transfers")
             openTransfers()
+    }
+
+    function selectUploadConnection() {
+        const entry = connections.find(item => item.profileId === (job.uploadTarget ?? "") && item.showInMoveTo)
+        if (!entry)
+            return false
+        if (dirty && entry.profileId !== connectionId) {
+            notice = qsTr("Save or discard your edits before browsing another connection.")
+            return false
+        }
+        if (entry.profileId !== connectionId)
+            loadForm(entry)
+        return true
     }
 
     // The transfer queue: uploads and downloads Courier runs in the background, even with this window closed.
@@ -270,16 +374,17 @@ Rectangle {
 
     function queryTransfers(name, extra) {
         if (!canQueue)
-            return
-        const text = host.queryUpload(name, Object.assign({}, saved, extra || {}))
+            return false
+        const text = host.queryUpload(name, Object.assign({}, form(), extra || {}))
         if (text === "")
-            return
+            return false
         try {
             transferState = JSON.parse(text)
         } catch (error) {
-            return
+            return false
         }
         handOver()
+        return true
     }
 
     // Downloads that finished go to MediaFlo: Automation applies those in the folder it watches by itself, and the
@@ -413,8 +518,9 @@ Rectangle {
     onMenuRequestChanged: handleMenu()
 
     Component.onCompleted: {
-        loadForm()
-        refreshSecrets()
+        restoreConnection()
+        if (multipleConnections && job.uploadSelected)
+            selectUploadConnection()
         handleMenu()
     }
 
@@ -600,7 +706,8 @@ Rectangle {
         leftPadding: 10
         rightPadding: 28
         opacity: enabled ? 1 : 0.48
-        onActivated: root.dirty = true
+        property bool setting: true
+        onActivated: if (setting) root.dirty = true
         contentItem: Text {
             text: select.displayText
             color: root.textColor
@@ -797,6 +904,10 @@ Rectangle {
             Rectangle {
                 objectName: "courierTarget"
                 visible: root.wide
+                // Shrinks (eliding the target) rather than pushing the window's content past its right edge.
+                Layout.fillWidth: true
+                Layout.minimumWidth: 140
+                Layout.preferredWidth: implicitWidth
                 Layout.maximumWidth: 330
                 implicitWidth: targetRow.implicitWidth + 26
                 implicitHeight: 30
@@ -1032,7 +1143,7 @@ Rectangle {
                     id: banner
                     objectName: "courierBanner"
                     Layout.fillWidth: true
-                    readonly property color tint: !root.supported ? root.badColor : job.uploadSelected ? root.remoteColor : root.mutedColor
+                    readonly property color tint: !root.supported ? root.badColor : root.selectedForUpload ? root.remoteColor : root.mutedColor
                     implicitHeight: bannerBody.implicitHeight + 18
                     radius: 9 * root.cornerScale
                     color: Qt.rgba(tint.r, tint.g, tint.b, 0.14)
@@ -1046,8 +1157,8 @@ Rectangle {
                         spacing: 3
                         Text {
                             Layout.fillWidth: true
-                            text: !root.supported ? qsTr("Courier needs MediaFlo 1.13.4 or later")
-                                  : job.uploadSelected ? qsTr("Applied files upload to this server")
+                            text: !root.supported ? qsTr("Update MediaFlo to use these Courier settings")
+                                  : root.selectedForUpload ? qsTr("Applied files upload to this server")
                                   : qsTr("Not in use yet")
                             color: root.textColor
                             font.pixelSize: 13
@@ -1057,12 +1168,74 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             text: !root.supported ? qsTr("Update MediaFlo to upload files with Courier.")
-                                  : job.uploadSelected ? qsTr("To keep files on this computer instead, click the SFTP target beside Upload to in MediaFlo's main window and pick This computer.")
+                                  : root.selectedForUpload ? qsTr("To keep files on this computer instead, click the SFTP target beside Upload to in MediaFlo's main window and pick This computer.")
                                   : qsTr("Click the target beside Move to in MediaFlo's main window and pick the SFTP server.")
                             color: root.mutedColor
                             font.pixelSize: 12
                             wrapMode: Text.WordWrap
                         }
+                    }
+                }
+
+                Card {
+                    visible: root.multipleConnections
+                    title: qsTr("Connections")
+                    description: qsTr("Save named SFTP connections and choose which ones appear in MediaFlo’s Move To menu.")
+                    FormSelect {
+                        id: connectionPicker
+                        setting: false
+                        Layout.fillWidth: true
+                        model: root.connections
+                        textRole: "profileName"
+                        valueRole: "profileId"
+                        currentIndex: model.findIndex(entry => entry.profileId === root.connectionId)
+                        Accessible.name: qsTr("Saved connection")
+                        enabled: !root.dirty && !root.actionRunning && count > 0
+                        onActivated: root.loadForm(model[currentIndex])
+                    }
+                    RowLayout {
+                        ActionButton {
+                            text: qsTr("Add connection")
+                            enabled: !root.dirty && !root.actionRunning
+                            onClicked: {
+                                root.loadForm({}, root.nextConnectionId())
+                                root.dirty = true
+                                connectionName.forceActiveFocus()
+                            }
+                        }
+                        ActionButton {
+                            text: qsTr("Discard edits")
+                            visible: root.dirty
+                            enabled: !root.actionRunning
+                            onClicked: root.restoreConnection()
+                        }
+                        ActionButton {
+                            text: qsTr("Remove connection")
+                            danger: true
+                            enabled: !root.dirty && !root.actionRunning && connectionPicker.currentIndex >= 0
+                            onClicked: removeDialog.open()
+                        }
+                    }
+                    Labeled {
+                        label: qsTr("Connection name")
+                        FormTextField {
+                            id: connectionName
+                            Accessible.name: qsTr("Connection name")
+                            maximumLength: 60
+                        }
+                    }
+                    FormSwitch {
+                        id: showInMoveTo
+                        text: qsTr("Show in MediaFlo’s Move To menu")
+                    }
+                    Dialog {
+                        id: removeDialog
+                        anchors.centerIn: Overlay.overlay
+                        modal: true
+                        title: qsTr("Remove connection?")
+                        standardButtons: Dialog.Yes | Dialog.Cancel
+                        Label { text: qsTr("This removes the saved connection and its password or passphrase.") }
+                        onAccepted: root.removeConnection()
                     }
                 }
 
@@ -1162,10 +1335,7 @@ Rectangle {
                         }
                         SavedSecret {
                             shown: root.passwordSaved
-                            onForget: {
-                                root.host.saveSecret("password", "")
-                                root.refreshSecrets()
-                            }
+                            onForget: root.forgetSecret("password")
                         }
                     }
                     GridLayout {
@@ -1207,10 +1377,7 @@ Rectangle {
                             }
                             SavedSecret {
                                 shown: root.passphraseSaved
-                                onForget: {
-                                    root.host.saveSecret("passphrase", "")
-                                    root.refreshSecrets()
-                                }
+                                onForget: root.forgetSecret("passphrase")
                             }
                         }
                     }

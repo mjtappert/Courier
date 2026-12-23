@@ -35,6 +35,13 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
 5. In MediaFlo's main window, click the target beside **Move to** (it becomes **Upload to**) and pick the SFTP server.
    The target shows a purple **SFTP** badge, so it is always clear files are leaving this computer.
 
+In MediaFlo 1.14.0 or later, use **Connections** in Courier to save, edit, or remove named
+SFTP connections. Your existing connection and keyring credentials are kept. Turn on **Show in MediaFlo’s Move To
+menu** and save each connection you want to offer in the footer. The footer choice applies to both Apply and
+Automation; if you hide or remove that connection, choose another destination before uploading. Passwords and
+passphrases are kept separately in the system keyring and removed when you remove their connection. Older MediaFlo
+versions support only the original single-connection setup.
+
 To look through the server, click **Browse** beside the folder, or, while the server is the upload target, click
 **Courier ▾** in MediaFlo's header and pick **Browse the server**. Click a folder to open it, use the path above the
 list to go back, and click **Upload here** to send uploads to the folder you are in.
@@ -67,6 +74,8 @@ Uploads and downloads run in the background, so MediaFlo carries on while they a
 MediaFlo's status bar.
 
 - **Files at a time** sends one to five files at once over one signed-in connection.
+- Finish or cancel that connection’s transfers before queuing work on a different connection. Changing the footer
+  choice never retargets files already in the queue.
 - Each file can be paused, resumed, or cancelled, or all of them with **Pause all**, **Resume all**, and
   **Cancel all**. **Clear finished** tidies the list.
 - A paused or interrupted file carries on where it stopped, even after MediaFlo restarts.
