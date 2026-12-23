@@ -26,6 +26,10 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
 5. In MediaFlo's main window, click the target beside **Move to** (it becomes **Upload to**) and pick the SFTP server.
    The target turns purple and says **SFTP**, so it is always clear files are leaving this computer.
 
+On a Synology NAS, turn on SFTP in **Control Panel → File Services → FTP → SFTP**. Its top folder `/` only lists the
+shared folders and cannot be written to, so upload into a shared folder such as `/video` or `/homes/<user>`. If a folder
+cannot be written to, **Test connection** names the folders inside it.
+
 Apply now writes the files and then uploads them. With no save location set in MediaFlo, files are written to a
 staging folder first and removed once uploaded.
 

@@ -333,6 +333,20 @@ def exists(sftp, path):
         raise
 
 
+def folder_hint(sftp, root):
+    """Name the folders inside `root`, since some servers, such as a Synology NAS, only allow writing inside a shared
+    folder like /video and not at the top."""
+    try:
+        names = sorted(entry.filename for entry in sftp.listdir_attr(root)
+                       if stat.S_ISDIR(entry.st_mode or 0) and not entry.filename.startswith((".", "#", "@")))
+    except OSError:
+        return ""
+    if not names:
+        return ""
+    shown = ", ".join(posixpath.join(root, name) for name in names[:6]) + (", …" if len(names) > 6 else "")
+    return f" Choose a folder you can write to inside it, such as one of: {shown}"
+
+
 def make_folders(sftp, folder, made):
     """Create `folder` and any parents missing on the server."""
     if folder in made or folder in ("", "/"):
@@ -476,7 +490,7 @@ def action(name, options, host):
                     handle.write(b"courier")
                 connection.sftp.remove(probe)
             except OSError as error:
-                raise RuntimeError(f"Signed in, but cannot write to {root}: {error}") from error
+                raise RuntimeError(f"Signed in, but cannot write to {root}: {error}.{folder_hint(connection.sftp, root)}") from error
             return f"Connected to {found['host']} as {found['user']}. {root} is ready for uploads."
     except Cancelled:
         raise RuntimeError("Cancelled.")

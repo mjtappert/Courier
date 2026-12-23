@@ -381,6 +381,22 @@ class CourierTests(unittest.TestCase):
         self.assertEqual(list((self.remote / "media").iterdir()), [])
         self.assertIn("home", courier.action("test", self.options(server, folder="~"), host))
 
+    def test_test_action_names_the_folders_inside_one_it_cannot_write_to(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        top = self.remote / "volume"
+        (top / "video").mkdir(parents=True)
+        (top / "@eaDir").mkdir()
+        top.chmod(0o555)
+        try:
+            with self.assertRaises(RuntimeError) as raised:
+                courier.action("test", self.options(server, folder="/volume"), host)
+        finally:
+            top.chmod(0o755)
+        self.assertIn("cannot write to /volume", str(raised.exception))
+        self.assertIn("/volume/video", str(raised.exception))
+        self.assertNotIn("@eaDir", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
