@@ -2,7 +2,7 @@
   "api": 1,
   "id": "courier",
   "name": "Courier",
-  "icon": "export",
+  "icon": "server",
   "logo": "logo.svg",
   "version": "0.1.0",
   "entry": "Courier.qml",

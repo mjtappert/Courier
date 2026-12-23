@@ -1,5 +1,7 @@
 # Courier
 
+**Sorted here. Delivered there.**
+
 Courier is a [MediaFlo](https://github.com/mjtappert/MediaFlo) plugin that uploads the files MediaFlo applies to a
 server over **SFTP**: renamed videos, their subtitles, artwork, and NFO files, in the same folders MediaFlo gives them.
 
