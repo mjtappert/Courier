@@ -2,6 +2,11 @@
 
 **Sorted here. Delivered there.**
 
+> **Beta.** Courier is early in development. Keep a copy of anything important until you trust it with your files.
+> MediaFlo shows an orange **BETA** badge beside it in Settings and in Courier's window.
+
+![Courier's transfer queue](docs/screenshots/transfers-light.png)
+
 Courier is a [MediaFlo](https://github.com/mjtappert/MediaFlo) plugin that uploads the files MediaFlo applies to a
 server over **SFTP**: renamed videos, their subtitles, artwork, and NFO files, in the same folders MediaFlo gives them.
 
@@ -28,8 +33,21 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
 
 To look through the server, click **Browse** beside the folder, or, while the server is the upload target, click
 **Courier ▾** in MediaFlo's header and pick **Browse the server**. Click a folder to open it, use the path above the
-list to go back, and click **Upload here** to send uploads to the folder you are in. Browsing needs MediaFlo 1.13.4 or
-later for the menu entry.
+list to go back, and click **Upload here** to send uploads to the folder you are in.
+
+## Download from the server
+
+![Downloading two seasons, with the size summary](docs/screenshots/download-light.png)
+
+While browsing, tick files or folders and click **Download**. Before anything is sent, Courier adds up what you
+picked, counting every file inside folders, and shows the number of files, their total size, where they go, and how
+much space is free there. It warns in orange when there isn't enough room or some items can't be read. Click
+**Download** again to start, or **Cancel**.
+
+Downloads go to MediaFlo's default folder. When that is the folder Automation watches, they are matched, renamed, and
+uploaded again by themselves; otherwise they are added to MediaFlo's file list once they arrive. Under **Transfers**
+in Courier's settings you can have a re-uploaded file **replace the original on the server**, and then **delete the
+copy on this computer**.
 
 On a Synology NAS, turn on SFTP in **Control Panel → File Services → FTP → SFTP**. Its top folder `/` only lists the
 shared folders and cannot be written to, so upload into a shared folder such as `/video` or `/homes/<user>`. If a folder
@@ -37,6 +55,18 @@ cannot be written to, **Test connection** names the folders inside it.
 
 Apply now writes the files and then uploads them. With no save location set in MediaFlo, files are written to a
 staging folder first and removed once uploaded.
+
+## Transfers
+
+Uploads and downloads run in the background, so MediaFlo carries on while they are sent. Open the queue with
+**Transfers** in Courier's window or **Courier ▾ → Transfers** in MediaFlo's header, and follow overall progress in
+MediaFlo's status bar.
+
+- **Files at a time** sends one to five files at once over one signed-in connection.
+- Each file can be paused, resumed, or cancelled, or all of them with **Pause all**, **Resume all**, and
+  **Cancel all**. **Clear finished** tidies the list.
+- A paused or interrupted file carries on where it stopped, even after MediaFlo restarts.
+- If Courier can't sign in on its own (for example, it needs a one-time code), the queue shows a **Sign in** button.
 
 ## How it uploads
 
@@ -48,9 +78,12 @@ staging folder first and removed once uploaded.
 - If a server's key changes, Courier stops and sends nothing until you use **Forget server key** and trust the new one.
 - Automation uploads unattended: the server must already be trusted and the password saved, and it cannot answer
   one-time codes.
+- Local files deleted after a background upload finishes aren't in MediaFlo's undo history.
 
 Courier turns on MediaFlo's **Keep MediaFlo running in the system tray** once when installed, and MediaFlo asks before
 quitting while Courier is working.
+
+![Courier's settings](docs/screenshots/settings-light.png)
 
 ## Develop
 

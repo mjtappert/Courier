@@ -7,6 +7,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -226,6 +227,29 @@ class Host:
         return self.choices.pop(0) if self.choices else None
 
 
+class BackgroundHost(Host):
+    """A host whose MediaFlo keeps running, so Courier queues its transfers."""
+    background = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.activities = []
+
+    def activity(self, text):
+        self.activities.append(text)
+
+
+def settled(host, timeout=10):
+    queue = courier.transfers(host)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with queue.lock:
+            if queue.workers == 0 and not any(item["state"] in courier.ACTIVE for item in queue.items):
+                return queue
+        time.sleep(0.02)
+    raise AssertionError("the transfers did not finish")
+
+
 class CourierTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -420,6 +444,117 @@ class CourierTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             courier.action("browse", self.options(server, browsePath="/missing"), host)
         self.assertIn("/missing does not exist", str(raised.exception))
+
+    def test_background_uploads_are_queued_sent_on_one_connection_and_staged_files_removed(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        files = [self.file(f"Show/Season 01/E{number}.mkv", bytes([number]) * 300_000) for number in range(3)]
+        for entry in files:
+            entry.update(root=str(self.local), staged=True)
+        result = courier.upload(files, self.options(server, simultaneous=3), host)
+        self.assertEqual(result["queued"], [entry["path"] for entry in files])
+        self.assertEqual(result["uploaded"], [])
+        queue = settled(host)
+        for number in range(3):
+            self.assertEqual((self.remote / f"media/Show/Season 01/E{number}.mkv").read_bytes(), bytes([number]) * 300_000)
+        self.assertEqual(len(server.transports), 1)
+        self.assertFalse((self.local / "Show").exists())
+        self.assertEqual(queue.status()["counts"]["done"], 3)
+        self.assertEqual(host.activities[-1], "")
+        self.assertFalse(json.loads((self.data / "transfers.json").read_text())["items"])
+
+    def test_a_paused_upload_goes_on_from_its_part_file_after_a_restart(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        data = os.urandom(3 * courier.CHUNK + 5)
+        entry = self.file("Movies/Film.mkv", data)
+        queue = courier.transfers(host)
+        moved = queue.moved
+
+        def pause_after_one_chunk(item, count):
+            if item["done"] == 0:
+                item["stop"] = "pause"
+            moved(item, count)
+
+        queue.moved = pause_after_one_chunk
+        courier.upload([entry], self.options(server), host)
+        settled(host)
+        self.assertEqual((self.remote / "media/Movies/Film.mkv.part").stat().st_size, courier.CHUNK)
+        self.assertEqual(queue.status()["counts"]["paused"], 1)
+        # MediaFlo quits and starts again: a fresh queue reads the saved one.
+        restarted = BackgroundHost(self.data, {"password": PASSWORD})
+        restarted.memory["trusted"] = host.memory.get("trusted", set())
+        courier.resume(self.options(server), restarted)
+        again = courier.transfers(restarted)
+        self.assertEqual(again.status()["counts"]["paused"], 1)
+        sent = []
+        again.moved = lambda item, count: (sent.append(count), courier.Transfers.moved(again, item, count))
+        status = json.loads(courier.query("resume", self.options(server), restarted))
+        self.assertIn(status["items"][0]["state"], ("queued", "running", "done"))
+        settled(restarted)
+        self.assertEqual((self.remote / "media/Movies/Film.mkv").read_bytes(), data)
+        self.assertEqual(sum(sent), len(data) - courier.CHUNK)
+
+    def test_cancelling_a_queued_download_removes_it_and_its_part_file(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        (self.remote / "media").mkdir()
+        (self.remote / "media/a.mkv").write_bytes(b"a" * 1000)
+        queue = courier.transfers(host)
+        queue.start = lambda: None  # keep it queued
+        courier.action("download", self.options(server, downloadPaths=["/media/a.mkv"], downloadFolder=str(self.local)), host)
+        (self.local / "a.mkv.part").write_bytes(b"a")
+        status = json.loads(courier.query("cancel", self.options(server), host))
+        self.assertEqual(status["counts"]["cancelled"], 1)
+        self.assertFalse((self.local / "a.mkv.part").exists())
+        self.assertEqual(json.loads(courier.query("clear", self.options(server), host))["items"], [])
+
+    def test_measuring_a_download_totals_files_inside_folders_without_queueing_them(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        (self.remote / "media/Show/Season 01").mkdir(parents=True)
+        (self.remote / "media/Show/Season 01/a.mkv").write_bytes(b"a" * 1000)
+        (self.remote / "media/Show/b.mkv").write_bytes(b"b" * 500)
+        (self.remote / "media/film.mkv").write_bytes(b"c" * 250)
+        answer = json.loads(courier.action("measure", self.options(
+            server, downloadPaths=["/media/Show", "/media/film.mkv", "/media/missing"], downloadFolder=str(self.local)), host))
+        self.assertEqual((answer["files"], answer["bytes"], answer["picked"]), (3, 1750, 3))
+        self.assertEqual(list(answer["errors"]), ["/media/missing"])
+        self.assertGreater(answer["free"], 0)
+        self.assertEqual(courier.transfers(host).status()["items"], [])
+
+    def test_a_reprocessed_download_replaces_its_original_and_prunes_empty_folders(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        original = self.remote / "media/Kids/Show/Season 01/show.s01e01.mkv"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"old" * 1000)
+        (self.remote / "media/Kids/keep.txt").write_bytes(b"")
+        downloads = self.local / "downloads"
+        downloads.mkdir()
+        answer = json.loads(courier.action("download", self.options(server, downloadPaths=["/media/Kids/Show"],
+                                                                     downloadFolder=str(downloads)), host))
+        self.assertEqual(answer["queued"], 1)
+        queue = settled(host)
+        local = downloads / "Kids/Show/Season 01/show.s01e01.mkv"
+        self.assertEqual(local.read_bytes(), b"old" * 1000)
+        self.assertEqual(queue.status()["finished"], [str(local)])
+        courier.query("taken", self.options(server, files=[str(local)]), host)
+        self.assertEqual(queue.status()["finished"], [])
+        # MediaFlo renames it into the save location, and uploads it.
+        saved = self.local / "library/Kids/Show/Season 01/Show - S01E01.mkv"
+        saved.parent.mkdir(parents=True)
+        local.replace(saved)
+        entry = {"path": str(saved), "relative": "Kids/Show/Season 01/Show - S01E01.mkv", "group": 0,
+                 "source": str(local), "root": str(self.local / "library"), "staged": False}
+        courier.upload([entry], self.options(server), host)
+        settled(host)
+        self.assertEqual((self.remote / "media/Kids/Show/Season 01/Show - S01E01.mkv").read_bytes(), b"old" * 1000)
+        self.assertFalse(original.exists())
+        self.assertTrue((self.remote / "media/Kids/Show/Season 01").exists())
+        self.assertFalse(saved.exists())
+        self.assertFalse((self.local / "library/Kids").exists())
+        self.assertEqual(json.loads((self.data / "downloads.json").read_text()), {})
 
 
 if __name__ == "__main__":

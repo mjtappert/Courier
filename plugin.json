@@ -4,7 +4,7 @@
   "name": "Courier",
   "icon": "server",
   "logo": "logo.svg",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "entry": "Courier.qml",
   "upload": "courier.py",
   "updates": "mjtappert/Courier",
@@ -16,6 +16,12 @@
       "text": "Browse the server",
       "icon": "folder",
       "when": "uploadReady"
+    },
+    {
+      "id": "transfers",
+      "text": "Transfers",
+      "icon": "import"
     }
-  ]
+  ],
+  "stage": "beta"
 }
