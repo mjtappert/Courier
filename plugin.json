@@ -4,11 +4,12 @@
   "name": "Courier",
   "icon": "server",
   "logo": "logo.svg",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "entry": "Courier.qml",
   "upload": "courier.py",
   "updates": "mjtappert/Courier",
   "tray": true,
+  "app": true,
   "color": "#7e47d8",
   "menu": [
     {

@@ -749,10 +749,17 @@ class Quiet:
     def choose(self, *_args, **_kwargs):
         return None
 
-    def activity(self, text):
+    def activity(self, text, progress=None):
         activity = getattr(self._host, "activity", None)
-        if callable(activity):
-            activity(text)
+        if not callable(activity):
+            return
+        if progress is not None:
+            try:
+                activity(text, progress)
+                return
+            except TypeError:
+                pass  # MediaFlo before 1.14.2 takes only the text.
+        activity(text)
 
 
 def transfers(host):
@@ -819,6 +826,7 @@ class Transfers:
     def show_activity(self):
         with self.lock:
             active = [item for item in self.items if item["state"] in ACTIVE]
+            progress = None
             if not active:
                 text = ""
             else:
@@ -830,7 +838,11 @@ class Transfers:
                 done = sum(min(item.get("done") or 0, item.get("size") or 0) for item in active)
                 text = " and ".join(parts)
                 text = text[0].upper() + text[1:] + (f" ({int(done * 100 / size)}%)" if size else "")
-        self.host.activity(text)
+                rate = sum(item.get("rate") or 0 for item in active if item["state"] == "running")
+                if rate:
+                    text += f" · {human_speed(rate)}"
+                progress = done / size if size else None
+        self.host.activity(text, progress)
 
     def status(self):
         with self.lock:

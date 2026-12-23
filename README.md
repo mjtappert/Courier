@@ -46,6 +46,16 @@ To look through the server, click **Browse** beside the folder, or, while the se
 **Courier ▾** in MediaFlo's header and pick **Browse the server**. Click a folder to open it, use the path above the
 list to go back, and click **Upload here** to send uploads to the folder you are in.
 
+## Open Courier as an app
+
+In MediaFlo 1.14.2 or later, Courier can be used on its own, like any other app. The first time you open it, MediaFlo
+offers to **Add Courier as an app**; you can also click **Add as app** beside Courier in MediaFlo's **Settings →
+Plugins**, or turn on **Courier in the app launcher** under **Open as an app** in Courier's settings. Courier then
+appears in your app menu (Linux) or Start menu (Windows) with its own icon. Opening it from there shows only Courier's
+window, with MediaFlo waiting in the system tray, and closing it leaves MediaFlo running so transfers carry on.
+
+While files are moving, MediaFlo's status line and the taskbar show Courier's progress and transfer speed.
+
 ## Download from the server
 
 ![Downloading two seasons, with the size summary](docs/screenshots/download-light.png)

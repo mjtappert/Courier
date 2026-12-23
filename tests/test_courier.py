@@ -233,10 +233,11 @@ class BackgroundHost(Host):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.activities = []
+        self.activities, self.progress = [], []
 
-    def activity(self, text):
+    def activity(self, text, progress=None):
         self.activities.append(text)
+        self.progress.append(progress)
 
 
 def settled(host, timeout=10):
@@ -491,6 +492,31 @@ class CourierTests(unittest.TestCase):
         self.assertEqual(queue.status()["counts"]["done"], 3)
         self.assertEqual(host.activities[-1], "")
         self.assertFalse(json.loads((self.data / "transfers.json").read_text())["items"])
+
+    def test_activity_shows_the_transfer_speed_and_passes_the_progress(self):
+        host = BackgroundHost(self.data)
+        queue = courier.transfers(host)
+        queue.items = [{"id": 1, "kind": "upload", "state": "running", "local": "a.mkv", "remote": "/a.mkv",
+                        "size": 400, "done": 100, "rate": 2_000_000.0}]
+        queue.show_activity()
+        self.assertIn("Uploading 1 file (25%) · ", host.activities[-1])
+        self.assertIn(courier.human_speed(2_000_000.0), host.activities[-1])
+        self.assertEqual(host.progress[-1], 0.25)
+
+    def test_activity_still_reaches_a_mediaflo_that_takes_only_the_text(self):
+        class OlderHost(Host):
+            background = True
+
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.activities = []
+
+            def activity(self, text):
+                self.activities.append(text)
+
+        host = OlderHost(self.data)
+        courier.Quiet(host).activity("Uploading 1 file (25%)", 0.25)
+        self.assertEqual(host.activities, ["Uploading 1 file (25%)"])
 
     def test_a_paused_upload_goes_on_from_its_part_file_after_a_restart(self):
         server = self.start()
