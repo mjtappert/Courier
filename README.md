@@ -4,6 +4,10 @@
 
 > **Beta.** Courier is early in development. Keep a copy of anything important until you trust it with your files.
 > MediaFlo shows an orange **BETA** badge beside it in Settings and in Courier's window.
+>
+> Courier is provided on a best-effort basis, with no warranty. The authors accept zero liability for lost, damaged,
+> overwritten, or incomplete files, or any other loss from using it. The **ⓘ** button in Courier's header shows this
+> notice.
 
 ![Courier's transfer queue](docs/screenshots/transfers-light.png)
 
