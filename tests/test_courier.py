@@ -288,6 +288,35 @@ class CourierTests(unittest.TestCase):
                          {"kind": "SFTP", "label": "me@nas:/media", "ready": True})
         self.assertEqual(courier.target({"host": "nas", "port": "2222", "user": "me"})["label"], "me@nas:2222:~")
 
+    def test_named_targets_preserve_legacy_selection_and_exclude_hidden_connections(self):
+        legacy = {"host": "nas", "user": "me"}
+        visible = dict(legacy, profileId="p1", profileName="Library", showInMoveTo=True)
+        hidden = dict(legacy, profileId="p2", profileName="Archive", showInMoveTo=False)
+        self.assertEqual(courier.targets(legacy), {"": legacy})
+        self.assertEqual(courier.targets({"profiles": [visible, hidden]}), {"p1": visible})
+        self.assertEqual(courier.target(visible)["label"], "Library — me@nas:~")
+
+    def test_named_connection_uses_its_own_password(self):
+        server = self.start()
+        host = Host(self.data, {"password": "unrelated", "password-p1": PASSWORD}, choices=[1])
+        entry = self.file("named.mkv")
+        result = courier.upload([entry], self.options(server, profileId="p1"), host)
+        self.assertEqual(result["uploaded"], [entry["path"]])
+
+    def test_switching_profiles_does_not_retarget_unfinished_transfers(self):
+        host = BackgroundHost(self.data)
+        queue = courier.transfers(host)
+        queue.options = {"host": "nas", "user": "me", "profileId": "p1"}
+        queue.add("upload", "movie.mkv", "/video/movie.mkv")["state"] = "paused"
+        other = dict(queue.options, profileId="p2")
+        courier.query("status", other, host)
+        self.assertEqual(queue.options["profileId"], "p1")
+        with self.assertRaisesRegex(RuntimeError, "Finish or cancel"):
+            queue.connect(other, host)
+        self.assertEqual(queue.options["profileId"], "p1")
+        with queue.submit, self.assertRaisesRegex(RuntimeError, "finish setting up"):
+            courier.query("cancel", other, host)
+
     def test_password_upload_trusts_the_server_always_and_creates_folders(self):
         server = self.start()
         host = Host(self.data, {"password": PASSWORD}, choices=[1])
