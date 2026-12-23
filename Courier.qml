@@ -847,6 +847,66 @@ Rectangle {
             }
 
             ActionButton {
+                id: aboutButton
+                objectName: "courierAbout"
+                implicitWidth: 30
+                implicitHeight: 30
+                padding: 0
+                leftPadding: 0
+                rightPadding: 0
+                iconName: "info"
+                Accessible.name: qsTr("About Courier")
+                ToolTip.text: Accessible.name
+                ToolTip.visible: hovered && !aboutPopup.visible
+                ToolTip.delay: 500
+                onClicked: aboutPopup.visible ? aboutPopup.close() : aboutPopup.open()
+
+                Popup {
+                    id: aboutPopup
+                    objectName: "courierAboutPopup"
+                    y: aboutButton.height + 4
+                    x: aboutButton.width - width
+                    width: 340
+                    padding: 14
+                    focus: true
+                    background: Rectangle {
+                        radius: 10 * root.cornerScale
+                        color: root.panelColor
+                        border.color: root.borderColor
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 8
+                        Text {
+                            text: qsTr("About Courier")
+                            color: root.textColor
+                            font.pixelSize: 14
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            objectName: "courierDisclaimer"
+                            Layout.fillWidth: true
+                            text: qsTr("Courier is provided on a best-effort basis, with no warranty. It uploads, downloads, and replaces files on your server, and can delete them from this computer once they are sent. Back up your media before using it. The authors accept zero liability for lost, damaged, overwritten, or incomplete files, or any other loss from using this plugin.")
+                            color: root.textColor
+                            font.pixelSize: 12
+                            lineHeight: 1.15
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("Free software under the MIT License, provided as is.") + " <a href=\"https://github.com/mjtappert/Courier\">github.com/mjtappert/Courier</a>"
+                            textFormat: Text.StyledText
+                            linkColor: root.accentColor
+                            color: root.mutedColor
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                            onLinkActivated: link => Qt.openUrlExternally(link)
+                            HoverHandler { cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                        }
+                    }
+                }
+            }
+
+            ActionButton {
                 id: sizeButton
                 objectName: "windowSizeButton"
                 implicitWidth: 30
