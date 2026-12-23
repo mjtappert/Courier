@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "id": "courier",
+  "name": "Courier",
+  "icon": "export",
+  "logo": "logo.svg",
+  "version": "0.1.0",
+  "entry": "Courier.qml",
+  "upload": "courier.py",
+  "updates": "mjtappert/Courier",
+  "tray": true
+}

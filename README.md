@@ -1,0 +1,56 @@
+# Courier
+
+Courier is a [MediaFlo](https://github.com/mjtappert/MediaFlo) plugin that uploads the files MediaFlo applies to a
+server over **SFTP**: renamed videos, their subtitles, artwork, and NFO files, in the same folders MediaFlo gives them.
+
+It needs **MediaFlo 1.13.4 or later**, which includes the SFTP library Courier uses (paramiko).
+
+## Install
+
+In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Courier`, or install the `.zip` from
+the latest [release](https://github.com/mjtappert/Courier/releases).
+
+## Set up
+
+1. Open **Courier** from MediaFlo's main window.
+2. Enter the server address, port, user name, and the folder to upload into.
+3. Choose how to sign in:
+   - **Password**: saved in the system keyring, never in MediaFlo's settings.
+   - **SSH key file**: with an optional passphrase, also kept in the keyring.
+   - **Keys in ssh-agent**.
+   - **Password and one-time code**: Courier asks for the code each time.
+4. Click **Test connection**. The first time, Courier shows the server's key fingerprint and asks whether to trust it
+   once or always. Compare it with the server's (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`).
+5. In MediaFlo's main window, click the target beside **Move to** (it becomes **Upload to**) and pick the SFTP server.
+   The target turns purple and says **SFTP**, so it is always clear files are leaving this computer.
+
+Apply now writes the files and then uploads them. With no save location set in MediaFlo, files are written to a
+staging folder first and removed once uploaded.
+
+## How it uploads
+
+- Each file is sent as `name.part`, checked for size, then renamed, so the server never shows half a file.
+- Files already on the server are kept unless **Replace files already on the server** is on.
+- **After uploading** can keep the local files or delete them. They are deleted only when every file of that change
+  uploaded.
+- Undo in MediaFlo changes only files on this computer. Uploaded copies stay on the server.
+- If a server's key changes, Courier stops and sends nothing until you use **Forget server key** and trust the new one.
+- Automation uploads unattended: the server must already be trusted and the password saved, and it cannot answer
+  one-time codes.
+
+Courier turns on MediaFlo's **Keep MediaFlo running in the system tray** once when installed, and MediaFlo asks before
+quitting while Courier is working.
+
+## Develop
+
+```sh
+python -m venv --system-site-packages .venv && .venv/bin/pip install paramiko
+.venv/bin/python -m unittest discover -s tests
+```
+
+The tests run a real SFTP server on this computer. To try a local copy, point **Settings → Plugins → Plugin folder**
+at this folder.
+
+## License
+
+MIT

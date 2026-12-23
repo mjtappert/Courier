@@ -1,0 +1,386 @@
+"""Courier against a real SFTP server running on this computer (paramiko's server side), with a stand-in for the host
+MediaFlo passes to the adapter. Needs paramiko and cryptography."""
+
+import os
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import paramiko
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from paramiko.sftp import SFTP_OK, SFTP_FAILURE, SFTP_NO_SUCH_FILE
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import courier  # noqa: E402
+
+USER, PASSWORD, CODE = "media", "s3cret", "123456"
+
+
+class Handle(paramiko.SFTPHandle):
+    def stat(self):
+        return paramiko.SFTPAttributes.from_stat(os.fstat(self.readfile.fileno() if hasattr(self, "readfile") else self.writefile.fileno()))
+
+
+class Folder(paramiko.SFTPServerInterface):
+    """Serves one local folder as the whole server; the sign-in's home folder is /home."""
+    root = None
+
+    def __init__(self, server, *args, **kwargs):
+        super().__init__(server, *args, **kwargs)
+
+    def local(self, path):
+        path = self.canonicalize(path)
+        return os.path.join(self.root, path.lstrip("/"))
+
+    def canonicalize(self, path):
+        if not path.startswith("/"):
+            path = "/home/" + path
+        return os.path.normpath(path).replace("//", "/")
+
+    def _error(self, error):
+        return paramiko.SFTPServer.convert_errno(error.errno)
+
+    def stat(self, path):
+        try:
+            return paramiko.SFTPAttributes.from_stat(os.stat(self.local(path)))
+        except OSError as error:
+            return self._error(error)
+
+    lstat = stat
+
+    def list_folder(self, path):
+        try:
+            folder = self.local(path)
+            return [paramiko.SFTPAttributes.from_stat(os.stat(os.path.join(folder, name)), name) for name in os.listdir(folder)]
+        except OSError as error:
+            return self._error(error)
+
+    def open(self, path, flags, attr):
+        try:
+            descriptor = os.open(self.local(path), flags | getattr(os, "O_BINARY", 0), 0o644)
+        except OSError as error:
+            return self._error(error)
+        mode = "ab" if flags & os.O_APPEND else "wb" if flags & (os.O_WRONLY | os.O_RDWR) else "rb"
+        if flags & os.O_RDWR:
+            mode = "r+b"
+        handle = Handle(flags)
+        stream = os.fdopen(descriptor, mode)
+        handle.readfile = stream
+        handle.writefile = stream
+        return handle
+
+    def remove(self, path):
+        try:
+            os.remove(self.local(path))
+        except OSError as error:
+            return self._error(error)
+        return SFTP_OK
+
+    def rename(self, old, new):
+        if os.path.exists(self.local(new)):
+            return SFTP_FAILURE
+        try:
+            os.rename(self.local(old), self.local(new))
+        except OSError as error:
+            return self._error(error)
+        return SFTP_OK
+
+    def posix_rename(self, old, new):
+        try:
+            os.replace(self.local(old), self.local(new))
+        except OSError as error:
+            return self._error(error)
+        return SFTP_OK
+
+    def mkdir(self, path, attr):
+        try:
+            os.mkdir(self.local(path))
+        except OSError as error:
+            return self._error(error)
+        return SFTP_OK
+
+    def rmdir(self, path):
+        try:
+            os.rmdir(self.local(path))
+        except OSError as error:
+            return self._error(error)
+        return SFTP_OK
+
+
+class Server(paramiko.ServerInterface):
+    def __init__(self, mode, public_key=None):
+        self.mode, self.public_key = mode, public_key
+        self.code_asked = False
+
+    def get_allowed_auths(self, username):
+        return {"password": "password", "key": "publickey", "2fa": "password,keyboard-interactive"}[self.mode]
+
+    def check_auth_password(self, username, password):
+        if username != USER or password != PASSWORD:
+            return paramiko.AUTH_FAILED
+        return paramiko.AUTH_PARTIALLY_SUCCESSFUL if self.mode == "2fa" else paramiko.AUTH_SUCCESSFUL
+
+    def check_auth_publickey(self, username, key):
+        if self.mode == "key" and username == USER and key == self.public_key:
+            return paramiko.AUTH_SUCCESSFUL
+        return paramiko.AUTH_FAILED
+
+    def check_auth_interactive(self, username, submethods):
+        if self.mode != "2fa":
+            return paramiko.AUTH_FAILED
+        query = paramiko.InteractiveQuery("Second factor", "Enter the code from your app.")
+        query.add_prompt("Verification code: ", False)
+        return query
+
+    def check_auth_interactive_response(self, responses):
+        return paramiko.AUTH_SUCCESSFUL if list(responses) == [CODE] else paramiko.AUTH_FAILED
+
+    def check_channel_request(self, kind, chanid):
+        return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+
+class SFTPTestServer:
+    """Accepts connections on a free local port until stopped, each in its own thread."""
+
+    def __init__(self, folder, mode="password", public_key=None, host_key=None):
+        self.folder, self.mode, self.public_key = folder, mode, public_key
+        self.host_key = host_key or paramiko.Ed25519Key.from_private_key(_ed25519_pem())
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(5)
+        self.port = self.listener.getsockname()[1]
+        self.transports = []
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return
+            transport = paramiko.Transport(client)
+            transport.add_server_key(self.host_key)
+            folder = type("RootedFolder", (Folder,), {"root": str(self.folder)})
+            transport.set_subsystem_handler("sftp", paramiko.SFTPServer, folder)
+            self.transports.append(transport)
+            try:
+                transport.start_server(server=Server(self.mode, self.public_key))
+            except (paramiko.SSHException, EOFError, OSError):
+                continue
+
+    def stop(self):
+        self.listener.close()
+        for transport in self.transports:
+            transport.close()
+
+
+def _ed25519_pem():
+    import io
+    key = ed25519.Ed25519PrivateKey.generate()
+    text = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                             serialization.NoEncryption()).decode()
+    return io.StringIO(text)
+
+
+def make_key(path, passphrase=None):
+    """Write an OpenSSH ed25519 private key to `path` and return its public half as a paramiko key."""
+    key = ed25519.Ed25519PrivateKey.generate()
+    encryption = serialization.BestAvailableEncryption(passphrase.encode()) if passphrase else serialization.NoEncryption()
+    path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, encryption))
+    path.chmod(0o600)
+    return paramiko.Ed25519Key(filename=str(path), password=passphrase)
+
+
+class Host:
+    """Stands in for MediaFlo's UploadHost."""
+
+    def __init__(self, folder, secrets=None, interactive=True, answers=None, choices=None):
+        self.data_folder = Path(folder)
+        self.secrets = secrets or {}
+        self.interactive = interactive
+        self.answers = list(answers or [])
+        self.choices = list(choices or [])
+        self.cancelled = threading.Event()
+        self.memory = {}
+        self.reports, self.asked, self.chosen = [], [], []
+
+    def report(self, status, fraction=None, speed=""):
+        self.reports.append((status, fraction, speed))
+
+    def secret(self, name):
+        return self.secrets.get(name, "")
+
+    def ask(self, title, text, secret=False):
+        self.asked.append((title, text, secret))
+        return self.answers.pop(0) if self.answers else None
+
+    def choose(self, title, text, choices):
+        self.chosen.append((title, text, choices))
+        return self.choices.pop(0) if self.choices else None
+
+
+class CourierTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.remote = base / "remote"
+        (self.remote / "home").mkdir(parents=True)
+        self.local = base / "local"
+        self.local.mkdir()
+        self.data = base / "data"
+        self.data.mkdir()
+        self.servers = []
+
+    def tearDown(self):
+        for server in self.servers:
+            server.stop()
+        self.temp.cleanup()
+
+    def start(self, **kwargs):
+        server = SFTPTestServer(self.remote, **kwargs)
+        self.servers.append(server)
+        return server
+
+    def options(self, server, **changes):
+        return {"host": "127.0.0.1", "port": server.port, "user": USER, "auth": "password", "folder": "/media",
+                **changes}
+
+    def file(self, relative, data=b"film data"):
+        path = self.local / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return {"path": str(path), "relative": relative, "group": 0}
+
+    def test_target_describes_the_server_without_connecting(self):
+        self.assertEqual(courier.target({}), {"kind": "SFTP", "label": "Courier is not set up", "ready": False})
+        self.assertEqual(courier.target({"host": "nas", "user": "me", "folder": "/media/"}),
+                         {"kind": "SFTP", "label": "me@nas:/media", "ready": True})
+        self.assertEqual(courier.target({"host": "nas", "port": "2222", "user": "me"})["label"], "me@nas:2222:~")
+
+    def test_password_upload_trusts_the_server_always_and_creates_folders(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[1])
+        files = [self.file("Movies/Film (2020)/Film (2020).mkv", b"x" * 100_000), self.file("Movies/Film (2020)/poster.jpg")]
+        result = courier.upload(files, self.options(server), host)
+        self.assertEqual(result, {"uploaded": [f["path"] for f in files], "errors": {}, "removeLocal": False})
+        self.assertEqual((self.remote / "media/Movies/Film (2020)/Film (2020).mkv").read_bytes(), b"x" * 100_000)
+        self.assertFalse(list(self.remote.rglob("*.part")))
+        self.assertIn(f"[127.0.0.1]:{server.port}", (self.data / "known_hosts").read_text())
+        # Trusted for good: the next upload, even unattended, asks nothing.
+        unattended = Host(self.data, {"password": PASSWORD}, interactive=False)
+        again = courier.upload([self.file("other.srt")], self.options(server, afterUpload="delete"), unattended)
+        self.assertEqual(again["errors"], {})
+        self.assertTrue(again["removeLocal"])
+
+    def test_unattended_upload_refuses_an_unknown_server(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, interactive=False)
+        with self.assertRaisesRegex(RuntimeError, "not a trusted server"):
+            courier.upload([self.file("a.mkv")], self.options(server), host)
+        self.assertFalse((self.remote / "media").exists())
+
+    def test_trust_once_lasts_for_the_session_only(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        courier.upload([self.file("a.mkv")], self.options(server), host)
+        self.assertFalse((self.data / "known_hosts").exists())
+        courier.upload([self.file("b.mkv")], self.options(server), host)
+        self.assertEqual(len(host.chosen), 1)
+        self.assertEqual(courier.forget_server_key(courier.settings(self.options(server)), host), True)
+
+    def test_a_changed_server_key_stops_everything_until_forgotten(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[1])
+        courier.upload([self.file("a.mkv")], self.options(server), host)
+        server.host_key = paramiko.Ed25519Key.from_private_key(_ed25519_pem())
+        with self.assertRaisesRegex(RuntimeError, "CHANGED"):
+            courier.upload([self.file("b.mkv")], self.options(server), Host(self.data, {"password": PASSWORD}, choices=[1]))
+        self.assertFalse((self.remote / "media/b.mkv").exists())
+        self.assertIn("Forgot", courier.action("forget", self.options(server), host))
+        fresh = Host(self.data, {"password": PASSWORD}, choices=[1])
+        self.assertEqual(courier.upload([self.file("b.mkv")], self.options(server), fresh)["errors"], {})
+
+    def test_existing_files_are_kept_unless_overwrite_is_on(self):
+        server = self.start()
+        (self.remote / "media").mkdir()
+        (self.remote / "media/a.mkv").write_bytes(b"old")
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        entry = self.file("a.mkv", b"new")
+        result = courier.upload([entry], self.options(server), host)
+        self.assertIn("already on the server", result["errors"][entry["path"]])
+        self.assertEqual((self.remote / "media/a.mkv").read_bytes(), b"old")
+        result = courier.upload([entry], self.options(server, overwrite=True), host)
+        self.assertEqual(result["errors"], {})
+        self.assertEqual((self.remote / "media/a.mkv").read_bytes(), b"new")
+
+    def test_key_with_a_passphrase_typed_when_not_saved(self):
+        key_file = self.local / "id_ed25519"
+        public = make_key(key_file, "phrase")
+        server = self.start(mode="key", public_key=public)
+        host = Host(self.data, answers=["phrase"], choices=[0])
+        result = courier.upload([self.file("a.mkv")], self.options(server, auth="key", keyFile=str(key_file)), host)
+        self.assertEqual(result["errors"], {})
+        self.assertEqual(host.asked[0][0], "Key passphrase")
+        saved = Host(self.data, {"passphrase": "phrase"}, choices=[0])
+        self.assertEqual(courier.upload([self.file("b.mkv")], self.options(server, auth="key", keyFile=str(key_file)), saved)["errors"], {})
+
+    def test_password_then_one_time_code(self):
+        server = self.start(mode="2fa")
+        host = Host(self.data, {"password": PASSWORD}, answers=[CODE], choices=[0])
+        self.assertEqual(courier.upload([self.file("a.mkv")], self.options(server), host)["errors"], {})
+        self.assertIn("Verification code", host.asked[0][1])
+        host = Host(self.data, {"password": PASSWORD}, interactive=False)
+        host.memory = {"trusted": set()}
+        with self.assertRaises(RuntimeError):
+            courier.upload([self.file("b.mkv")], self.options(server), host)
+
+    def test_wrong_password_is_reported(self):
+        server = self.start()
+        host = Host(self.data, {"password": "wrong"}, choices=[0])
+        with self.assertRaisesRegex(RuntimeError, "did not accept the sign-in"):
+            courier.upload([self.file("a.mkv")], self.options(server), host)
+
+    def test_cancelling_leaves_no_partial_file(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        original = host.report
+
+        def report(status, fraction=None, speed=""):
+            original(status, fraction, speed)
+            if status.startswith("Uploading"):
+                host.cancelled.set()
+
+        host.report = report
+        entry = self.file("big.mkv", os.urandom(3_000_000))
+        result = courier.upload([entry], self.options(server), host)
+        self.assertEqual(result["uploaded"], [])
+        self.assertEqual(result["errors"], {entry["path"]: "cancelled"})
+        self.assertFalse(list(self.remote.rglob("*.part")))
+        self.assertFalse((self.remote / "media/big.mkv").exists())
+
+    def test_names_cannot_leave_the_remote_folder(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        entry = {**self.file("a.mkv"), "relative": "../escape.mkv"}
+        result = courier.upload([entry], self.options(server), host)
+        self.assertIn("Unsafe name", result["errors"][entry["path"]])
+        self.assertFalse((self.remote / "escape.mkv").exists())
+
+    def test_test_action_checks_the_folder_can_be_written(self):
+        server = self.start()
+        host = Host(self.data, {"password": PASSWORD}, choices=[0])
+        self.assertIn("does not exist yet", courier.action("test", self.options(server), host))
+        (self.remote / "media").mkdir()
+        self.assertIn("ready for uploads", courier.action("test", self.options(server), host))
+        self.assertEqual(list((self.remote / "media").iterdir()), [])
+        self.assertIn("home", courier.action("test", self.options(server, folder="~"), host))
+
+
+if __name__ == "__main__":
+    unittest.main()
