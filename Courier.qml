@@ -652,6 +652,32 @@ Rectangle {
         return host.runUploadAction("upload", options)
     }
 
+    // Files other plugins send (MediaFlo 1.15.0 and later), uploaded to the upload folder only while the user lets
+    // Courier accept them. They wait while Courier is busy or has unsaved settings.
+    readonly property bool canAccept: job.receivesFiles === true && typeof host.setAcceptsFiles === "function"
+    readonly property bool acceptsFiles: canAccept && job.acceptsFiles === true
+    property int receivedSerial: 0
+    property var receivedWaiting: []
+
+    onJobChanged: {
+        const received = job.receivedFiles
+        if (received && received.serial !== receivedSerial) {
+            receivedSerial = received.serial
+            const paths = Array.from(received.paths ?? [])
+            if (acceptsFiles && paths.length) {
+                receivedWaiting = receivedWaiting.concat(paths)
+                notice = (paths.length === 1 ? qsTr("%1 sent a file to upload.") : qsTr("%1 sent %2 files to upload.").arg("%1").arg(paths.length))
+                    .arg(received.fromName || qsTr("A plugin"))
+            }
+        }
+        if (receivedWaiting.length && canDropUpload) {
+            const paths = receivedWaiting
+            receivedWaiting = []
+            if (!uploadPaths(paths, folderField.text.trim()))
+                receivedWaiting = paths.concat(receivedWaiting)
+        }
+    }
+
     function uploadLocalPicked() {
         if (uploadPaths(Object.keys(localPicked)))
             localPicked = ({})
@@ -1963,6 +1989,20 @@ Rectangle {
                         id: overwriteSwitch
                         Layout.fillWidth: true
                         text: qsTr("Replace files already on the server")
+                    }
+                    FormSwitch {
+                        objectName: "acceptFiles"
+                        Layout.fillWidth: true
+                        visible: root.canAccept
+                        text: qsTr("Upload files other plugins send")
+                        checked: root.acceptsFiles
+                        onToggled: {
+                            // Plugins are kept apart until the user allows it in MediaFlo's own question.
+                            if (!checked || root.job.pluginsIsolated !== true || typeof root.host.askToConnectPlugins !== "function"
+                                    || root.host.askToConnectPlugins())
+                                root.host.setAcceptsFiles(checked)
+                            checked = Qt.binding(() => root.acceptsFiles)
+                        }
                     }
                     Labeled {
                         label: qsTr("After uploading")

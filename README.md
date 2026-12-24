@@ -107,6 +107,12 @@ cannot be written to, **Test connection** names the folders inside it.
 Apply now writes the files and then uploads them. With no save location set in MediaFlo, files are written to a
 staging folder first and removed once uploaded.
 
+## Upload files other plugins send
+
+Turn on **Upload files other plugins send** in Courier's settings, under **Uploads**, and files another plugin sends
+are uploaded to the upload folder as soon as Courier is free, like files dropped on its window, and kept on this
+computer. Off by default. MediaFlo keeps plugins from sending each other files until you allow it; turning this on asks first. Needs MediaFlo 1.15.0 or later.
+
 ## Transfers
 
 Uploads and downloads run in the background, so MediaFlo carries on while they are sent. Open the queue with
