@@ -4,7 +4,7 @@
   "name": "Courier",
   "icon": "server",
   "logo": "logo.svg",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "entry": "Courier.qml",
   "upload": "courier.py",
   "updates": "mjtappert/Courier",

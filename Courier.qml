@@ -98,7 +98,9 @@ Rectangle {
     // The window's width before showing "This computer" made it wider, and the width it was given, to undo it.
     property int grownFrom: 0
     property int grownTo: 0
-    property string seenLocalHistory: ""
+    property real seenBrowseHistory: -1
+    property bool serverStale: false
+    property real serverRefreshed: 0
     // The connection browsed last, which "Browse servers" reopens when Move to isn't one of Courier's.
     property string lastBrowsedId: ""
     property string browseError: ""
@@ -319,8 +321,15 @@ Rectangle {
             return
         }
         try {
-            listing = JSON.parse(action.text)
-            picked = ({})
+            const next = JSON.parse(action.text)
+            // Refreshing the same folder keeps what is still there ticked.
+            const kept = {}
+            if (listing && next.path === listing.path)
+                for (const entry of next.entries)
+                    if (picked[childPath(entry.name)])
+                        kept[childPath(entry.name)] = true
+            listing = next
+            picked = kept
         } catch (error) {
             browseError = qsTr("The server's answer could not be read.")
         }
@@ -804,11 +813,36 @@ Rectangle {
     }
 
     onBrowsingChanged: if (browsing && splitLocal) showLocal()
-    onTransferHistoryChanged: {
-        const newest = transferHistory.length + ":" + JSON.stringify(transferHistory[0] || null)
-        if (newest !== seenLocalHistory && seenLocalHistory !== "" && splitLocal && browsing && localListing)
+    // Transfers that finished into a folder on screen refresh it: at once on this computer, and on the server when
+    // the queue is idle or every few seconds during a long batch, since a listing there is a round trip.
+    onTransferHistoryChanged: refreshAfterTransfers()
+
+    function insideFolder(path, folder) {
+        const clean = text => String(text || "").replace(/\\/g, "/").replace(/\/+$/, "")
+        const base = clean(folder)
+        return base !== "" || folder === "/" ? clean(path).startsWith(base + "/") : false
+    }
+
+    function refreshAfterTransfers() {
+        const history = transferHistory
+        const newest = history.reduce((latest, entry) => Math.max(latest, entry.time || 0), 0)
+        if (seenBrowseHistory < 0) {
+            seenBrowseHistory = newest
+            return
+        }
+        const fresh = history.filter(entry => (entry.time || 0) > seenBrowseHistory && entry.state === "done")
+        seenBrowseHistory = Math.max(seenBrowseHistory, newest)
+        if (listing && fresh.some(entry => entry.kind === "upload" && insideFolder(entry.remote, listing.path)))
+            serverStale = true
+        if (splitLocal && localListing && fresh.some(entry => entry.kind === "download" && insideFolder(entry.local, localListing.path)))
             openLocal(localListing.path)
-        seenLocalHistory = newest
+        if (!serverStale || !browsing || showTransfers || !listing || actionRunning)
+            return
+        if (activeTransfers > 0 && Date.now() - serverRefreshed < 3000)
+            return
+        serverStale = false
+        serverRefreshed = Date.now()
+        browseTo(listing.path)
     }
 
     function uploaded() {
