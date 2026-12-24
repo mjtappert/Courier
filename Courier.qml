@@ -84,7 +84,12 @@ Rectangle {
     readonly property bool browseRunning: actionRunning && action.name === "browse"
     // What the picked files and folders add up to, shown for confirmation before they are queued; null otherwise.
     property var downloadSummary: null
-    onPickedChanged: downloadSummary = null
+    // A folder chosen with "Download to…", in place of MediaFlo's, for the files picked now.
+    property string downloadTarget: ""
+    onPickedChanged: {
+        downloadSummary = null
+        downloadTarget = ""
+    }
     readonly property var entries: listing ? listing.entries : []
     readonly property var menuRequest: job.menuRequest || ({ id: "", serial: 0 })
     readonly property bool canBrowse: supported && hostField.text.trim() !== "" && userField.text.trim() !== ""
@@ -262,6 +267,8 @@ Rectangle {
             downloaded()
         if (!actionRunning && action.name === "measure")
             measured()
+        if (!actionRunning && action.name === "upload")
+            uploaded()
         if (!actionRunning && action.name === "signin")
             queryTransfers("status")
     }
@@ -426,8 +433,14 @@ Rectangle {
         return watched !== "" ? watched : typeof host.defaultFolder === "function" ? host.defaultFolder(true) : ""
     }
 
+    // The folder downloads go to, without asking for one when MediaFlo has none.
+    function knownDownloadFolder() {
+        const watched = typeof host.automationFolder === "function" ? host.automationFolder() : ""
+        return watched !== "" ? watched : typeof host.defaultFolder === "function" ? host.defaultFolder(false) : ""
+    }
+
     function downloadOptions() {
-        const folder = downloadFolder()
+        const folder = downloadTarget !== "" ? downloadTarget : downloadFolder()
         if (folder === "") {
             browseError = qsTr("Choose MediaFlo's default folder first: downloads go there to be processed.")
             return null
@@ -484,9 +497,95 @@ Rectangle {
             return
         }
         picked = ({})
+        downloadTarget = ""
         notice = (answer.queued === 1 ? qsTr("Downloading 1 file to %1.").arg(answer.folder) : qsTr("Downloading %1 files to %2.").arg(answer.queued).arg(answer.folder))
         showAction = false
         openTransfers()
+    }
+
+    // Pick just this row, as a right-click or double-click on a row that is not picked does.
+    function pickOnly(name) {
+        const next = {}
+        next[childPath(name)] = true
+        picked = next
+    }
+
+    function downloadTo() {
+        if (typeof host.chooseFolder !== "function")
+            return
+        const folder = host.chooseFolder(qsTr("Download to"), downloadTarget || knownDownloadFolder())
+        if (folder === "")
+            return
+        downloadTarget = folder
+        measurePicked()
+    }
+
+    // Send uploads to a folder on the server from now on, as Upload here does for the folder browsed.
+    function uploadTo(path) {
+        folderField.text = path
+        if (save())
+            notice = qsTr("Uploads now go to %1.").arg(path)
+    }
+
+    // Files and folders dropped on the window upload to the folder browsed, or else the upload folder.
+    readonly property bool canDropUpload: canQueue && canBrowse && !actionRunning && !dirty
+    readonly property string dropFolder: browsing && !showTransfers && listing ? listing.path : folderField.text.trim()
+
+    function uploadDropped(urls) {
+        if (!canDropUpload)
+            return false
+        const paths = typeof host.localPaths === "function" ? host.localPaths(urls) : urls.map(url => url.toString())
+        if (paths.length === 0)
+            return false
+        const options = form()
+        options.uploadPaths = paths
+        options.uploadFolder = browsing && !showTransfers && listing ? listing.path : ""
+        notice = ""
+        showAction = true
+        return host.runUploadAction("upload", options)
+    }
+
+    function uploaded() {
+        showAction = false
+        if (!action.ok) {
+            notice = action.text
+            if (browsing)
+                browseError = action.text
+            return
+        }
+        let answer = {}
+        try {
+            answer = JSON.parse(action.text)
+        } catch (error) {
+            return
+        }
+        const failed = Object.keys(answer.errors || {}).length
+        notice = (answer.queued === 1 ? qsTr("Uploading 1 file to %1.").arg(answer.folder) : qsTr("Uploading %1 files to %2.").arg(answer.queued).arg(answer.folder))
+            + (failed > 0 ? " " + (failed === 1 ? qsTr("1 item was left out.") : qsTr("%1 items were left out.").arg(failed)) : "")
+        openTransfers()
+    }
+
+    function openBrowseMenu(entry) {
+        if (entry && canDownload && !picked[childPath(entry.name)])
+            pickOnly(entry.name)
+        browseMenu.entry = entry
+        browseMenu.popup()
+    }
+
+    function openTransferMenu(item) {
+        transferMenu.transfer = item
+        transferMenu.popup()
+    }
+
+    function fileUrl(path) {
+        const slashed = path.replace(/\\/g, "/")
+        const encoded = slashed.split("/").map(part => /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/")
+        return slashed.startsWith("//") ? "file:" + encoded : slashed.startsWith("/") ? "file://" + encoded : "file:///" + encoded
+    }
+
+    function localParent(path) {
+        const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+        return cut <= 0 ? path : path.substring(0, cut)
     }
 
     function transferText(item) {
@@ -508,6 +607,7 @@ Rectangle {
     }
 
     Timer {
+        id: transferPoll
         interval: root.activeTransfers > 0 || root.showTransfers ? 700 : 4000
         running: root.canQueue
         repeat: true
@@ -1118,6 +1218,40 @@ Rectangle {
             enabled: !!root.host
             onActivated: root.host.toggleFullScreen()
         }
+        // Keys for the browser and the transfer list, only while each is showing, so the settings' fields keep theirs.
+        Shortcut {
+            sequences: ["Backspace", "Alt+Up"]
+            enabled: root.browsing && !root.showTransfers && !!root.listing && root.listing.path !== "/" && !root.actionRunning
+            onActivated: root.browseTo(root.parentPath(root.listing.path))
+        }
+        Shortcut {
+            sequence: "F5"
+            enabled: (root.browsing || root.showTransfers) && !root.actionRunning
+            onActivated: root.showTransfers ? root.queryTransfers("status") : root.browseTo(root.listing ? root.listing.path : "")
+        }
+        Shortcut {
+            sequence: "Ctrl+A"
+            enabled: root.browsing && !root.showTransfers && root.canDownload && root.entries.length > 0 && !root.actionRunning
+            onActivated: root.pickAll()
+        }
+        Shortcut {
+            sequences: ["Ctrl+D", "Return", "Enter"]
+            enabled: root.browsing && !root.showTransfers && root.canDownload && root.pickedCount > 0 && !root.actionRunning
+            onActivated: root.downloadSummary ? (root.downloadSummary.files > 0 && root.downloadPicked()) : root.measurePicked()
+        }
+        Shortcut {
+            sequence: "Escape"
+            enabled: root.browsing && !root.showTransfers && !!root.downloadSummary
+            onActivated: root.downloadSummary = null
+        }
+        Shortcut {
+            sequence: "Ctrl+,"
+            enabled: root.browsing || root.showTransfers
+            onActivated: {
+                root.browsing = false
+                root.showTransfers = false
+            }
+        }
 
         Flickable {
             id: view
@@ -1228,14 +1362,67 @@ Rectangle {
                         id: showInMoveTo
                         text: qsTr("Show in MediaFlo’s Move To menu")
                     }
-                    Dialog {
+                    Popup {
                         id: removeDialog
-                        anchors.centerIn: Overlay.overlay
+                        objectName: "removeConnectionPopup"
+                        parent: Overlay.overlay
+                        anchors.centerIn: parent
+                        width: Math.min(400, root.width - 40)
                         modal: true
-                        title: qsTr("Remove connection?")
-                        standardButtons: Dialog.Yes | Dialog.Cancel
-                        Label { text: qsTr("This removes the saved connection and its password or passphrase.") }
-                        onAccepted: root.removeConnection()
+                        focus: true
+                        padding: 18
+                        background: Rectangle {
+                            radius: 10 * root.cornerScale
+                            color: root.panelColor
+                            border.color: root.borderColor
+                        }
+                        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.35) }
+                        contentItem: ColumnLayout {
+                            spacing: 10
+                            RowLayout {
+                                spacing: 10
+                                Glyph { iconName: "trash"; ink: root.badColor }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Remove “%1”?").arg(connectionName.text.trim() || hostField.text.trim() || qsTr("this connection"))
+                                    color: root.textColor
+                                    font.pixelSize: 15
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("This removes the saved connection and its password or passphrase. Files already on the server, and transfers in the queue, are not touched.")
+                                color: root.mutedColor
+                                font.pixelSize: 12
+                                lineHeight: 1.15
+                                wrapMode: Text.WordWrap
+                            }
+                            RowLayout {
+                                Layout.topMargin: 6
+                                Layout.alignment: Qt.AlignRight
+                                spacing: 8
+                                ActionButton {
+                                    id: keepConnection
+                                    objectName: "keepConnectionButton"
+                                    text: qsTr("Cancel")
+                                    focus: true
+                                    onClicked: removeDialog.close()
+                                }
+                                ActionButton {
+                                    objectName: "confirmRemoveConnection"
+                                    text: qsTr("Remove")
+                                    iconName: "trash"
+                                    danger: true
+                                    onClicked: {
+                                        removeDialog.close()
+                                        root.removeConnection()
+                                    }
+                                }
+                            }
+                        }
+                        onOpened: keepConnection.forceActiveFocus()
                     }
                 }
 
@@ -1582,13 +1769,27 @@ Rectangle {
                     model: root.entries
                     ScrollBar.vertical: MediaScrollBar {}
                     opacity: root.browseRunning ? 0.5 : 1
+                    currentIndex: -1
+                    keyNavigationEnabled: true
+                    Keys.onMenuPressed: root.openBrowseMenu(currentItem ? currentItem.modelData : null)
+                    Keys.onSpacePressed: currentItem && root.canDownload ? root.togglePick(currentItem.modelData.name) : undefined
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                            root.openBrowseMenu(currentItem ? currentItem.modelData : null)
+                            event.accepted = true
+                        }
+                    }
                     delegate: Rectangle {
                         id: row
                         required property var modelData
+                        required property int index
+                        border.width: ListView.isCurrentItem && files.activeFocus ? 1 : 0
+                        border.color: root.accentColor
                         width: ListView.view.width - (files.contentHeight > files.height ? 22 : 0)
                         height: 34
                         radius: 7 * root.cornerScale
-                        color: rowMouse.containsMouse && modelData.folder ? root.raisedColor : "transparent"
+                        color: root.picked[root.childPath(modelData.name)] ? root.selectedColor
+                               : rowMouse.containsMouse ? root.raisedColor : "transparent"
                         Accessible.role: Accessible.ListItem
                         Accessible.name: modelData.name
                         RowLayout {
@@ -1647,14 +1848,29 @@ Rectangle {
                                 font.pixelSize: 12
                             }
                         }
+                        // Click a folder to open it; double-click a file to download it; right-click either for more.
                         MouseArea {
                             id: rowMouse
                             anchors.fill: parent
                             anchors.leftMargin: root.canDownload ? 34 : 0
                             hoverEnabled: true
-                            enabled: row.modelData.folder && !root.actionRunning
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.browseTo(root.childPath(row.modelData.name))
+                            enabled: !root.actionRunning
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: row.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: mouse => {
+                                files.currentIndex = row.index
+                                files.forceActiveFocus()
+                                if (mouse.button === Qt.RightButton)
+                                    root.openBrowseMenu(row.modelData)
+                                else if (row.modelData.folder)
+                                    root.browseTo(root.childPath(row.modelData.name))
+                            }
+                            onDoubleClicked: mouse => {
+                                if (mouse.button !== Qt.LeftButton || row.modelData.folder || !root.canDownload)
+                                    return
+                                root.pickOnly(row.modelData.name)
+                                root.measurePicked()
+                            }
                         }
                     }
                 }
@@ -1840,23 +2056,66 @@ Rectangle {
                     boundsBehavior: Flickable.StopAtBounds
                     model: root.transferState.items
                     ScrollBar.vertical: MediaScrollBar {}
+                    currentIndex: -1
+                    keyNavigationEnabled: true
+                    activeFocusOnTab: true
+                    readonly property var current: currentIndex >= 0 && currentIndex < root.transferState.items.length ? root.transferState.items[currentIndex] : null
+                    // Status updates replace the list, so the selected transfer is kept by its id.
+                    property var currentId: null
+                    function select(index) {
+                        const items = root.transferState.items
+                        if (index < 0 || index >= items.length)
+                            return
+                        currentIndex = index
+                        currentId = items[index].id
+                    }
+                    onModelChanged: Qt.callLater(() => {
+                        currentIndex = currentId === null ? -1 : root.transferState.items.findIndex(item => item.id === currentId)
+                    })
+                    Keys.onUpPressed: select(Math.max(0, currentIndex - 1))
+                    Keys.onDownPressed: select(Math.min(count - 1, currentIndex + 1))
+                    Keys.onSpacePressed: {
+                        if (current && ["queued", "running"].includes(current.state))
+                            root.control("pause", [current.id])
+                        else if (current && ["paused", "failed"].includes(current.state))
+                            root.control("resume", [current.id])
+                    }
+                    Keys.onDeletePressed: {
+                        if (current && ["queued", "running", "paused", "failed"].includes(current.state))
+                            root.control("cancel", [current.id])
+                    }
+                    Keys.onMenuPressed: current ? root.openTransferMenu(current) : undefined
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier) && current) {
+                            root.openTransferMenu(current)
+                            event.accepted = true
+                        }
+                    }
                     delegate: Rectangle {
                         id: transfer
                         required property var modelData
+                        required property int index
                         readonly property bool stoppable: ["queued", "running"].includes(modelData.state)
                         readonly property bool resumable: ["paused", "failed"].includes(modelData.state)
                         readonly property bool open: stoppable || resumable
                         width: ListView.view.width - (transferList.contentHeight > transferList.height ? 22 : 0)
                         height: Math.max(58, transferBody.implicitHeight + 16)
                         radius: 7 * root.cornerScale
-                        color: transferMouse.containsMouse ? root.raisedColor : "transparent"
+                        color: ListView.isCurrentItem && transferList.activeFocus ? root.selectedColor
+                               : transferMouse.containsMouse ? root.raisedColor : "transparent"
                         Accessible.role: Accessible.ListItem
                         Accessible.name: modelData.name + ", " + root.stateText(modelData.state)
                         MouseArea {
                             id: transferMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            acceptedButtons: Qt.NoButton
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: mouse => {
+                                transferList.select(transfer.index)
+                                transferList.forceActiveFocus()
+                                if (mouse.button === Qt.RightButton)
+                                    root.openTransferMenu(transfer.modelData)
+                            }
                         }
                         RowLayout {
                             anchors.fill: parent
@@ -2059,6 +2318,177 @@ Rectangle {
                     primary: true
                     enabled: root.supported && !root.actionRunning
                     onClicked: root.save()
+                }
+            }
+        }
+    }
+
+    // Right-click a file or folder on the server, or press the Menu key, for what Courier can do with it.
+    Menu {
+        id: browseMenu
+        objectName: "browseMenu"
+        property var entry: null
+        readonly property string path: entry ? root.childPath(entry.name) : ""
+        readonly property int pickCount: root.pickedCount
+
+        MenuItem {
+            objectName: "browseMenuOpen"
+            text: qsTr("Open")
+            iconName: "folder"
+            visible: !!browseMenu.entry && browseMenu.entry.folder
+            height: visible ? implicitHeight : 0
+            onTriggered: root.browseTo(browseMenu.path)
+        }
+        MenuItem {
+            objectName: "browseMenuDownload"
+            text: browseMenu.pickCount > 1 ? qsTr("Download %n items", "", browseMenu.pickCount) : qsTr("Download")
+            iconName: "import"
+            shortcutText: qsTr("Ctrl+D")
+            tip: qsTr("Download to %1 to process again in MediaFlo").arg(root.knownDownloadFolder() || qsTr("MediaFlo’s default folder"))
+            visible: root.canDownload
+            height: visible ? implicitHeight : 0
+            enabled: browseMenu.pickCount > 0 && !root.actionRunning
+            onTriggered: root.measurePicked()
+        }
+        MenuItem {
+            objectName: "browseMenuDownloadTo"
+            text: qsTr("Download to…")
+            tip: qsTr("Choose a folder on this computer for these downloads only.")
+            visible: root.canDownload && typeof root.host.chooseFolder === "function"
+            height: visible ? implicitHeight : 0
+            enabled: browseMenu.pickCount > 0 && !root.actionRunning
+            onTriggered: root.downloadTo()
+        }
+        MenuSeparator { visible: root.canDownload }
+        MenuItem {
+            text: browseMenu.entry && root.picked[browseMenu.path] ? qsTr("Deselect") : qsTr("Select")
+            visible: root.canDownload && !!browseMenu.entry
+            height: visible ? implicitHeight : 0
+            onTriggered: root.togglePick(browseMenu.entry.name)
+        }
+        MenuItem {
+            text: qsTr("Select all")
+            shortcutText: qsTr("Ctrl+A")
+            visible: root.canDownload
+            height: visible ? implicitHeight : 0
+            onTriggered: root.pickAll()
+        }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "browseMenuUploadHere"
+            text: browseMenu.entry && browseMenu.entry.folder ? qsTr("Send uploads to this folder") : qsTr("Send uploads here")
+            iconName: "export"
+            readonly property string target: browseMenu.entry && browseMenu.entry.folder ? browseMenu.path : (root.listing ? root.listing.path : "")
+            tip: qsTr("Upload MediaFlo’s files to %1 from now on.").arg(target)
+            enabled: target !== "" && target !== folderField.text.trim() && !root.actionRunning
+            onTriggered: root.uploadTo(target)
+        }
+        MenuItem {
+            text: qsTr("Refresh")
+            shortcutText: "F5"
+            enabled: !root.actionRunning
+            onTriggered: root.browseTo(root.listing ? root.listing.path : "")
+        }
+    }
+
+    // Right-click a transfer, or press the Menu key on the one selected, to pause, retry, or find its files.
+    Menu {
+        id: transferMenu
+        objectName: "transferMenu"
+        property var transfer: null
+        readonly property bool stoppable: !!transfer && ["queued", "running"].includes(transfer.state)
+        readonly property bool resumable: !!transfer && ["paused", "failed"].includes(transfer.state)
+
+        MenuItem {
+            objectName: "transferMenuPause"
+            text: transferMenu.stoppable ? qsTr("Pause") : transferMenu.transfer && transferMenu.transfer.state === "failed" ? qsTr("Retry") : qsTr("Resume")
+            iconName: transferMenu.stoppable ? "pause" : "play"
+            shortcutText: qsTr("Space")
+            enabled: transferMenu.stoppable || transferMenu.resumable
+            onTriggered: root.control(transferMenu.stoppable ? "pause" : "resume", [transferMenu.transfer.id])
+        }
+        MenuItem {
+            objectName: "transferMenuCancel"
+            text: qsTr("Cancel")
+            iconName: "remove"
+            shortcutText: qsTr("Del")
+            enabled: transferMenu.stoppable || transferMenu.resumable
+            onTriggered: root.control("cancel", [transferMenu.transfer.id])
+        }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "transferMenuShowLocal"
+            text: qsTr("Show in folder")
+            iconName: "folder"
+            tip: transferMenu.transfer ? transferMenu.transfer.local : ""
+            enabled: !!transferMenu.transfer && transferMenu.transfer.local !== ""
+            onTriggered: Qt.openUrlExternally(root.fileUrl(root.localParent(transferMenu.transfer.local)))
+        }
+        MenuItem {
+            objectName: "transferMenuShowRemote"
+            text: qsTr("Show on server")
+            iconName: "server"
+            tip: transferMenu.transfer ? root.parentPath(transferMenu.transfer.remote) : ""
+            enabled: !!transferMenu.transfer && root.canBrowse && !root.actionRunning
+            onTriggered: root.browseTo(root.parentPath(transferMenu.transfer.remote))
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Clear finished")
+            iconName: "trash"
+            enabled: root.finishedTransfers > 0
+            onTriggered: root.control("clear")
+        }
+    }
+
+    // Files and folders dragged onto Courier upload to the folder browsed, or the upload folder.
+    DropArea {
+        id: uploadDrop
+        objectName: "courierUploadDrop"
+        anchors.fill: parent
+        z: 1000
+        readonly property bool welcome: containsDrag && root.canDropUpload
+        onEntered: drag => drag.accepted = drag.hasUrls && root.canDropUpload
+        onDropped: drop => {
+            if (drop.hasUrls && root.uploadDropped(drop.urls))
+                drop.acceptProposedAction()
+        }
+
+        Rectangle {
+            objectName: "courierDropHighlight"
+            anchors.fill: parent
+            anchors.margins: 10
+            visible: uploadDrop.welcome
+            radius: 12 * root.cornerScale
+            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
+            border.width: 2
+            border.color: root.accentColor
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 40, dropPrompt.implicitWidth + 36)
+                height: dropPrompt.implicitHeight + 24
+                radius: 10 * root.cornerScale
+                color: root.accentColor
+
+                Row {
+                    id: dropPrompt
+                    anchors.centerIn: parent
+                    spacing: 8
+                    Glyph {
+                        iconName: "export"
+                        ink: root.accentTextColor
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, uploadDrop.width - 120)
+                        text: qsTr("Drop to upload to %1").arg(root.dropFolder || qsTr("the upload folder"))
+                        color: root.accentTextColor
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
+                    }
                 }
             }
         }

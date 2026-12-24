@@ -34,6 +34,8 @@ import stat
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 TIMEOUT = 20
 DEFAULT_PORT = 22
@@ -1245,6 +1247,79 @@ def add_downloads(queue, options, host):
     return json.dumps({"queued": len(wanted), "folder": str(folder), "errors": errors})
 
 
+def dropped_path(item):
+    """A path on this computer from a dropped file:// link or a path; "" for anything else, such as a web link."""
+    text = str(item or "").strip()
+    if text.lower().startswith("file:"):
+        parsed = urlparse(text)
+        path = url2pathname(parsed.path)
+        if parsed.netloc and parsed.netloc.lower() != "localhost":
+            path = "//" + parsed.netloc + path
+        text = path
+    elif "://" in text:
+        return ""
+    return text if text and os.path.isabs(text) else ""
+
+
+def dropped_files(items):
+    """(local file, name it keeps on the server) for each dropped file, and every file inside dropped folders, which
+    keep the folder's name and layout; with {item: error} for what is not on this computer."""
+    files, errors, seen = [], {}, set()
+    for item in items or []:
+        path = dropped_path(item)
+        local = Path(path) if path else None
+        if local is None or not local.exists():
+            errors[str(item)] = "This is not a file or folder on this computer."
+            continue
+        if local.is_file():
+            found = [(local, local.name)]
+        else:
+            found = []
+            for folder, names, filenames in os.walk(local):
+                names.sort()
+                for name in sorted(filenames):
+                    inside = Path(folder) / name
+                    if inside.is_file() and not name.endswith(".part"):
+                        found.append((inside, posixpath.join(local.name, *inside.relative_to(local).parts)))
+        for inside, relative in found:
+            if str(inside) not in seen:
+                seen.add(str(inside))
+                files.append((str(inside), relative))
+    return files, errors
+
+
+def upload_dropped(options, host):
+    """Queue options["uploadPaths"], files and folders dropped on Courier's window, to upload into the server folder
+    options["uploadFolder"] (the upload folder when blank), as JSON {"queued": count, "folder", "errors"}. The files
+    on this computer are always kept, whatever Courier does after MediaFlo's uploads."""
+    queue = transfers(host)
+    with queue.submit:
+        return add_dropped(queue, options, host)
+
+
+def add_dropped(queue, options, host):
+    files, errors = dropped_files(options.get("uploadPaths"))
+    if not files:
+        raise RuntimeError(next(iter(errors.values()), "Drop files or folders from this computer to upload them."))
+    connection = queue.connect(options, host)
+    with queue.talk:
+        root = connection.root()
+    wanted = str(options.get("uploadFolder") or "").strip()
+    folder = posixpath.normpath(wanted) if wanted.startswith("/") else root
+    queued = 0
+    for local, relative in files:
+        try:
+            destination = remote_path(folder, relative)
+        except RuntimeError as error:
+            errors[local] = str(error)
+            continue
+        queue.add("upload", local, destination, remoteRoot=root)
+        queued += 1
+    queue.changed()
+    queue.start()
+    return json.dumps({"queued": queued, "folder": folder, "errors": errors})
+
+
 def download_request(options):
     """The server paths and local folder a download or its summary is for."""
     paths = [posixpath.normpath(str(path)) for path in options.get("downloadPaths") or [] if str(path).strip()]
@@ -1325,9 +1400,9 @@ def query(name, options, host):
 
 def action(name, options, host):
     found = settings(options)
-    if name in ("download", "measure"):
+    if name in ("download", "measure", "upload"):
         try:
-            return (download if name == "download" else measure)(options, host)
+            return {"download": download, "measure": measure, "upload": upload_dropped}[name](options, host)
         except Cancelled:
             raise RuntimeError("Cancelled.")
     if name == "signin":
