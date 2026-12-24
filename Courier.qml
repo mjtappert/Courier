@@ -661,6 +661,80 @@ Rectangle {
     }
 
     // MediaFlo's line icons, drawn in `ink`.
+    // An empty list: an icon, a title and a hint, centered in the list. While files are dragged over the window it becomes the drop target.
+    component ZeroState: Item {
+        id: zero
+        property string iconName: ""
+        property string title: ""
+        property string hint: ""
+        property color titleColor: root.textColor
+        readonly property bool dropping: visible && uploadDrop.welcome
+        readonly property string dropTitle: qsTr("Drop to upload to %1").arg(root.dropFolder || qsTr("the upload folder"))
+        // MediaFlo 1.14.6 and later draw this with their own EmptyState. Naming dropTarget makes creating it fail on
+        // older versions, which lack the drop properties, so the copy below stays for them, and for a coloured title,
+        // which EmptyState does not offer.
+        property Item shared: null
+        readonly property bool useShared: shared !== null && Qt.colorEqual(titleColor, root.textColor)
+        anchors.fill: parent
+        Component.onCompleted: {
+            try {
+                shared = Qt.createQmlObject("import MediaFlo.PluginControls 1.0; EmptyState { anchors.fill: parent; dropTarget: false }",
+                                            zero, "CourierZeroState")
+                shared.visible = Qt.binding(() => zero.useShared)
+                shared.dropping = Qt.binding(() => zero.dropping)
+                shared.dropColor = Qt.binding(() => root.accentColor)
+                shared.iconName = Qt.binding(() => zero.iconName)
+                shared.title = Qt.binding(() => zero.title)
+                shared.dropTitle = Qt.binding(() => zero.dropTitle)
+                shared.hint = Qt.binding(() => zero.hint)
+            } catch (error) {
+                if (shared) shared.destroy()
+                shared = null
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            visible: zero.dropping && !zero.useShared
+            radius: 12 * root.cornerScale
+            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12)
+            border.width: 2
+            border.color: root.accentColor
+        }
+        Column {
+            anchors.centerIn: parent
+            visible: !zero.useShared
+            width: Math.min(parent.width - 48, 380)
+            spacing: 8
+            scale: zero.dropping ? 1.04 : 1
+            Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
+            Glyph {
+                anchors.horizontalCenter: parent.horizontalCenter
+                iconName: zero.dropping ? "export" : zero.iconName
+                ink: zero.dropping ? root.accentColor : root.mutedColor
+                width: 32
+                height: 32
+            }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: zero.dropping ? zero.dropTitle : zero.title
+                color: zero.dropping ? root.textColor : zero.titleColor
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                visible: !zero.dropping && zero.hint !== ""
+                text: zero.hint
+                color: root.mutedColor
+                font.pixelSize: 13
+            }
+        }
+    }
+
     component Glyph: Image {
         property string iconName: ""
         property color ink: root.textColor
@@ -1912,15 +1986,14 @@ Rectangle {
                         }
                     }
                 }
-                Text {
-                    anchors.centerIn: parent
-                    width: parent.width - 60
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
+                ZeroState {
+                    id: folderEmpty
+                    objectName: "courierFolderEmpty"
                     visible: !root.browseRunning && (root.browseError !== "" || (!!root.listing && root.entries.length === 0))
-                    text: root.browseError !== "" ? root.browseError : qsTr("This folder is empty.")
-                    color: root.browseError !== "" ? root.badColor : root.mutedColor
-                    font.pixelSize: 13
+                    iconName: root.browseError !== "" ? "warning" : "folder"
+                    title: root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
+                    titleColor: root.browseError !== "" ? root.badColor : root.textColor
+                    hint: root.browseError !== "" ? root.browseError : root.canDropUpload ? qsTr("Drop files here to upload them to this folder.") : ""
                 }
             }
             Hint {
@@ -2329,16 +2402,14 @@ Rectangle {
                         }
                     }
                 }
-                Text {
-                    anchors.centerIn: parent
-                    width: parent.width - 60
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
+                ZeroState {
+                    id: transfersEmpty
+                    objectName: "courierTransfersEmpty"
                     visible: root.transferState.items.length === 0
-                    text: root.canDownload ? qsTr("Files MediaFlo uploads, and files you download from the server to process again, show here.")
+                    iconName: "import"
+                    title: qsTr("No transfers")
+                    hint: root.canDownload ? qsTr("Files MediaFlo uploads, and files you download from the server to process again, show here.")
                                            : qsTr("Files MediaFlo uploads show here.")
-                    color: root.mutedColor
-                    font.pixelSize: 13
                 }
             }
         }
@@ -2604,7 +2675,8 @@ Rectangle {
             objectName: "courierDropHighlight"
             anchors.fill: parent
             anchors.margins: 10
-            visible: uploadDrop.welcome
+            // An empty list shown in the window is the drop target itself.
+            visible: uploadDrop.welcome && !transfersEmpty.dropping && !folderEmpty.dropping
             radius: 12 * root.cornerScale
             color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
             border.width: 2
