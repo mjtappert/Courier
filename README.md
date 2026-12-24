@@ -51,7 +51,9 @@ are in.
 Click **This computer** to show your own files beside the server's, like a two-pane FTP program. Tick files on either
 side, then click **Upload** to send the ticked local files to the server folder you are in, or **Download here** (also
 in a server item's menu as **Download to This computer**) to bring the ticked server files into the local folder you
-are in. Drag the divider to resize the two sides. Courier remembers whether the split is open, the local folder and
+are in. You can also drag files from one side to the other: drop them on a folder to send them into it, or anywhere
+else in the other side to send them to the folder shown. Ticked files travel together. Each side has its own **Up**
+and home buttons above its list. Drag the divider to resize the two sides. Courier remembers whether the split is open, the local folder and
 the divider position. On a narrow window the two sides stack; with MediaFlo 1.14.5 or later, Courier widens the window
 when you open the split and puts it back when you close it.
 
