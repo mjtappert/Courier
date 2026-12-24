@@ -563,6 +563,12 @@ class CourierTests(unittest.TestCase):
         self.assertEqual(status["counts"]["cancelled"], 1)
         self.assertFalse((self.local / "a.mkv.part").exists())
         self.assertEqual(json.loads(courier.query("clear", self.options(server), host))["items"], [])
+        history = json.loads(courier.query("status", self.options(server), host))["history"]
+        self.assertEqual([(entry["name"], entry["state"], entry["kind"]) for entry in history], [("a.mkv", "cancelled", "download")])
+        self.assertIsInstance(history[0]["time"], int)
+        restarted = courier.Transfers(host)
+        self.assertEqual(restarted.history[0]["name"], "a.mkv")
+        self.assertEqual(json.loads(courier.query("clearHistory", self.options(server), host))["history"], [])
 
     def test_dropped_files_and_folders_upload_into_the_folder_browsed_and_stay_here(self):
         server = self.start()
@@ -578,6 +584,9 @@ class CourierTests(unittest.TestCase):
         self.assertEqual(list(answer["errors"]), ["https://example.com/a.mkv"])
         settled(host)
         self.assertEqual((self.remote / "media/Kids/Film 100%.mkv").read_bytes(), b"f" * 5000)
+        history = json.loads(courier.query("status", self.options(server), host))["history"]
+        self.assertEqual(sorted((entry["name"], entry["state"]) for entry in history),
+                         [("E01.mkv", "done"), ("Film 100%.mkv", "done")])
         self.assertEqual((self.remote / "media/Kids/Show/Season 01/E01.mkv").read_bytes(), b"e" * 3000)
         self.assertFalse((self.remote / "media/Kids/Show/Season 01/E02.mkv.part").exists())
         self.assertTrue(Path(film).exists())

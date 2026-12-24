@@ -362,7 +362,12 @@ Rectangle {
 
     // The transfer queue: uploads and downloads Courier runs in the background, even with this window closed.
     property bool showTransfers: false
-    property var transferState: ({ items: [], counts: {}, speed: "", signIn: "", finished: [], simultaneous: 1 })
+    // Within the transfers view: the history of finished, failed and cancelled transfers, grouped by day.
+    property bool showHistory: false
+    property var transferState: ({ items: [], counts: {}, speed: "", signIn: "", finished: [], history: [], simultaneous: 1 })
+    readonly property var transferHistory: transferState.history || []
+    // The newest history time already seen, so only transfers that end while MediaFlo runs bring a message.
+    property real seenHistory: -1
     property var picked: ({})
     readonly property bool canQueue: !!host && typeof host.queryUpload === "function"
     readonly property bool canDownload: canQueue && (typeof host.automationFolder === "function" || typeof host.defaultFolder === "function")
@@ -390,9 +395,38 @@ Rectangle {
         } catch (error) {
             return false
         }
+        announceFinished()
         handOver()
         return true
     }
+
+    // A short MediaFlo message when transfers end (MediaFlo 1.14.5 and later).
+    function announceFinished() {
+        const history = transferHistory
+        const newest = history.reduce((latest, entry) => Math.max(latest, entry.time || 0), 0)
+        if (seenHistory < 0 || typeof host.showMessage !== "function") {
+            seenHistory = newest
+            return
+        }
+        const fresh = history.filter(entry => (entry.time || 0) > seenHistory)
+        seenHistory = Math.max(seenHistory, newest)
+        // Wait until the queue is idle, so a batch brings one message instead of one per file.
+        if (fresh.length === 0)
+            return
+        pendingAnnounce = pendingAnnounce.concat(fresh)
+        if (activeTransfers > 0)
+            return
+        const ended = pendingAnnounce
+        pendingAnnounce = []
+        const count = (kind, state) => ended.filter(entry => entry.kind === kind && entry.state === state).length
+        const failed = ended.filter(entry => entry.state === "failed").length
+        const parts = [count("upload", "done") > 0 ? (count("upload", "done") === 1 ? qsTr("Uploaded 1 file") : qsTr("Uploaded %1 files").arg(count("upload", "done"))) : "",
+                       count("download", "done") > 0 ? (count("download", "done") === 1 ? qsTr("Downloaded 1 file") : qsTr("Downloaded %1 files").arg(count("download", "done"))) : "",
+                       failed > 0 ? qsTr("%1 failed").arg(failed) : ""].filter(part => part !== "")
+        if (parts.length > 0)
+            host.showMessage(parts.join(" · ") + ".", failed > 0 ? "bad" : "good", failed > 0 ? 6000 : 3500)
+    }
+    property var pendingAnnounce: []
 
     // Downloads that finished go to MediaFlo: Automation applies those in the folder it watches by itself, and the
     // rest are added to MediaFlo's file list.
@@ -1983,7 +2017,8 @@ Rectangle {
                 spacing: 8
                 Text {
                     Layout.fillWidth: true
-                    text: root.transferState.items.length === 0 ? qsTr("Nothing to send or fetch.")
+                    text: root.showHistory ? (root.transferHistory.length === 1 ? qsTr("1 transfer in the history") : qsTr("%1 transfers in the history").arg(root.transferHistory.length))
+                          : root.transferState.items.length === 0 ? qsTr("Nothing to send or fetch.")
                           : [qsTr("%n sending", "", root.transferCounts.running || 0),
                              qsTr("%n waiting", "", root.transferCounts.queued || 0),
                              (root.transferCounts.paused || 0) > 0 ? qsTr("%n paused", "", root.transferCounts.paused) : "",
@@ -1994,18 +2029,29 @@ Rectangle {
                     elide: Text.ElideRight
                 }
                 ActionButton {
+                    objectName: "transferHistoryButton"
+                    visible: historyPanel.available
+                    text: root.showHistory ? qsTr("Queue") : qsTr("History")
+                    iconName: root.showHistory ? "import" : "history"
+                    tip: root.showHistory ? qsTr("Show the transfers in the queue") : qsTr("Show transfers that have finished, failed or been cancelled")
+                    onClicked: root.showHistory = !root.showHistory
+                }
+                ActionButton {
+                    visible: !root.showHistory
                     text: qsTr("Pause all")
                     iconName: "pause"
                     enabled: root.activeTransfers > 0
                     onClicked: root.control("pause")
                 }
                 ActionButton {
+                    visible: !root.showHistory
                     text: qsTr("Resume all")
                     iconName: "play"
                     enabled: (root.transferCounts.paused || 0) + (root.transferCounts.failed || 0) > 0
                     onClicked: root.control("resume")
                 }
                 ActionButton {
+                    visible: !root.showHistory
                     text: qsTr("Cancel all")
                     danger: true
                     enabled: root.unfinishedTransfers > 0
@@ -2042,6 +2088,93 @@ Rectangle {
                 }
             }
             Rectangle {
+                id: historyPanel
+                objectName: "courierHistory"
+                // HistoryList arrived in MediaFlo 1.14.5. Made here rather than declared, so older versions still load Courier.
+                readonly property bool available: list !== null
+                property var list: null
+                visible: root.showHistory && available
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12 * root.cornerScale
+                color: root.panelColor
+                border.color: root.borderColor
+                clip: true
+                Component.onCompleted: {
+                    try {
+                        list = Qt.createQmlObject('import MediaFlo.PluginControls 1.0\nHistoryList { objectName: "courierHistoryList"; anchors.fill: parent; anchors.margins: 6; timeRole: "time" }',
+                                                  historyPanel, "CourierHistory")
+                    } catch (error) {
+                        list = null
+                        return
+                    }
+                    list.delegate = historyRow
+                    list.entries = Qt.binding(() => root.transferHistory)
+                    list.emptyTitle = qsTr("No finished transfers yet")
+                    list.emptyHint = qsTr("Uploads and downloads show here once they finish, fail or are cancelled.")
+                }
+                Component {
+                    id: historyRow
+                    Rectangle {
+                        id: row
+                        property var entry: ({})
+                        property int entryIndex: -1
+                        implicitHeight: Math.max(50, historyBody.implicitHeight + 14)
+                        radius: 7 * root.cornerScale
+                        color: rowMouse.containsMouse ? root.raisedColor : "transparent"
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: (entry.name || "") + ", " + root.stateText(entry.state)
+                        MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 10
+                            Glyph {
+                                iconName: row.entry.kind === "upload" ? "export" : "import"
+                                ink: row.entry.kind === "upload" ? root.remoteColor : root.accentColor
+                            }
+                            ColumnLayout {
+                                id: historyBody
+                                Layout.fillWidth: true
+                                spacing: 3
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: row.entry.name || ""
+                                        color: root.textColor
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideMiddle
+                                    }
+                                    StatePill {
+                                        label: root.stateText(row.entry.state)
+                                        tone: root.stateColor(row.entry.state)
+                                    }
+                                    Text {
+                                        text: historyPanel.list ? historyPanel.list.timeText(row.entry) : ""
+                                        color: root.mutedColor
+                                        font.pixelSize: 11
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: row.entry.state === "failed" ? row.entry.error
+                                          : [row.entry.kind === "upload" ? row.entry.remote : row.entry.local,
+                                             row.entry.size > 0 ? root.humanSize(row.entry.size) : ""].filter(part => !!part).join(" · ")
+                                    color: row.entry.state === "failed" ? root.badColor : root.mutedColor
+                                    font.pixelSize: 11
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: !root.showHistory || !historyPanel.available
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 12 * root.cornerScale
@@ -2273,7 +2406,15 @@ Rectangle {
                     onClicked: root.measurePicked()
                 }
                 ActionButton {
-                    visible: root.showTransfers
+                    objectName: "clearHistoryButton"
+                    visible: root.showTransfers && root.showHistory && historyPanel.available
+                    text: qsTr("Clear history")
+                    iconName: "trash"
+                    enabled: root.transferHistory.length > 0
+                    onClicked: root.control("clearHistory")
+                }
+                ActionButton {
+                    visible: root.showTransfers && !(root.showHistory && historyPanel.available)
                     text: qsTr("Clear finished")
                     iconName: "trash"
                     enabled: root.finishedTransfers > 0
