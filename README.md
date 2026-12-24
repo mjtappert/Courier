@@ -54,7 +54,12 @@ Plugins**, or turn on **Courier in the app launcher** under **Open as an app** i
 appears in your app menu (Linux) or Start menu (Windows) with its own icon. Opening it from there shows only Courier's
 window, with MediaFlo waiting in the system tray, and closing it leaves MediaFlo running so transfers carry on.
 
-While files are moving, MediaFlo's status line and the taskbar show Courier's progress and transfer speed.
+On Windows, with MediaFlo 1.14.3 or later, Courier's window has its own taskbar button with Courier's icon, instead of
+being stacked under MediaFlo's. Pin it to open Courier straight from the taskbar. If an older pin opens a second
+button, unpin it and pin Courier again from the Start menu. You can also open Courier from a terminal with
+`mediaflo --plugin courier`. Courier as an app is not available on macOS yet.
+
+While files are moving, MediaFlo's status line and Courier's taskbar button show Courier's progress and transfer speed.
 
 ## Download from the server
 
