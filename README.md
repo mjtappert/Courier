@@ -70,6 +70,18 @@ picked, counting every file inside folders, and shows the number of files, their
 much space is free there. It warns in orange when there isn't enough room or some items can't be read. Click
 **Download** again to start, or **Cancel**.
 
+Double-click a file to download just that file. Right-click a file or folder for **Download**, **Download to…** (a
+folder of your choosing, for these files only), **Select**, and **Send uploads to this folder**. While browsing,
+**Backspace** or **Alt+Up** goes up a folder, **F5** refreshes, **Ctrl+A** selects everything, **Ctrl+D** or
+**Enter** downloads what is selected, and **Ctrl+,** returns to the settings.
+
+## Upload by dropping files
+
+Drag files or folders from your file manager onto Courier's window to upload them. While browsing they go to the
+folder shown; otherwise to the upload folder. Folders keep their name and the folders inside them. Files dropped this
+way are always kept on this computer, whatever Courier does with MediaFlo's uploads, and an existing file on the server
+is only replaced when **Replace files already on the server** is on.
+
 Downloads go to MediaFlo's default folder. When that is the folder Automation watches, they are matched, renamed, and
 uploaded again by themselves; otherwise they are added to MediaFlo's file list once they arrive. Under **Transfers**
 in Courier's settings you can have a re-uploaded file **replace the original on the server**, and then **delete the
@@ -95,6 +107,9 @@ MediaFlo's status bar.
   **Cancel all**. **Clear finished** tidies the list.
 - A paused or interrupted file carries on where it stopped, even after MediaFlo restarts.
 - If Courier can't sign in on its own (for example, it needs a one-time code), the queue shows a **Sign in** button.
+- Right-click a transfer, or select it and press the **Menu** key, to pause, resume, retry, or cancel it, show its
+  file on this computer, or open its folder on the server. **Space** pauses or resumes the selected transfer, **Delete**
+  cancels it, and **F5** refreshes the list.
 
 ## How it uploads
 

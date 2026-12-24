@@ -564,6 +564,31 @@ class CourierTests(unittest.TestCase):
         self.assertFalse((self.local / "a.mkv.part").exists())
         self.assertEqual(json.loads(courier.query("clear", self.options(server), host))["items"], [])
 
+    def test_dropped_files_and_folders_upload_into_the_folder_browsed_and_stay_here(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        film = self.file("Film 100%.mkv", b"f" * 5000)["path"]
+        self.file("Show/Season 01/E01.mkv", b"e" * 3000)
+        self.file("Show/Season 01/E02.mkv.part", b"partial")
+        (self.remote / "media/Kids").mkdir(parents=True)
+        answer = json.loads(courier.action("upload", self.options(
+            server, uploadFolder="/media/Kids", afterUpload="delete",
+            uploadPaths=[Path(film).as_uri(), str(self.local / "Show"), "https://example.com/a.mkv"]), host))
+        self.assertEqual((answer["queued"], answer["folder"]), (2, "/media/Kids"))
+        self.assertEqual(list(answer["errors"]), ["https://example.com/a.mkv"])
+        settled(host)
+        self.assertEqual((self.remote / "media/Kids/Film 100%.mkv").read_bytes(), b"f" * 5000)
+        self.assertEqual((self.remote / "media/Kids/Show/Season 01/E01.mkv").read_bytes(), b"e" * 3000)
+        self.assertFalse((self.remote / "media/Kids/Show/Season 01/E02.mkv.part").exists())
+        self.assertTrue(Path(film).exists())
+        # Without a folder they go to the upload folder.
+        other = self.file("other.mkv")["path"]
+        self.assertEqual(json.loads(courier.action("upload", self.options(server, uploadPaths=[other]), host))["folder"], "/media")
+        settled(host)
+        self.assertTrue((self.remote / "media/other.mkv").exists())
+        with self.assertRaisesRegex(RuntimeError, "not a file or folder"):
+            courier.action("upload", self.options(server, uploadPaths=[str(self.local / "missing.mkv")]), host)
+
     def test_measuring_a_download_totals_files_inside_folders_without_queueing_them(self):
         server = self.start()
         host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
