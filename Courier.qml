@@ -26,6 +26,10 @@ Rectangle {
     readonly property var connections: saved.profiles ?? (saved.host || saved.user
         ? [Object.assign({ profileId: "", profileName: qsTr("Existing connection"), showInMoveTo: true }, saved)] : [])
     property string connectionId: ""
+    readonly property string browseServerName: {
+        const entry = connections.find(item => item.profileId === connectionId)
+        return entry && entry.profileName ? entry.profileName : entry && entry.host ? entry.host : qsTr("Server")
+    }
     readonly property bool selectedForUpload: job.uploadSelected && (!multipleConnections
         || ((job.uploadTarget ?? "") === connectionId && connections.some(entry => entry.profileId === connectionId && entry.showInMoveTo)))
     readonly property var action: job.uploadAction || ({ name: "", running: false, ok: true, text: "" })
@@ -38,6 +42,7 @@ Rectangle {
     readonly property color panelColor: hostTheme ? hostTheme.panel : systemColors.base
     readonly property color raisedColor: hostTheme ? hostTheme.raised : systemColors.button
     readonly property color selectedColor: hostTheme ? hostTheme.selected : systemColors.midlight
+    readonly property color dropRowColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.22)
     readonly property color borderColor: hostTheme ? hostTheme.border : systemColors.mid
     readonly property color accentColor: hostTheme ? hostTheme.accent : systemColors.highlight
     readonly property color accentTextColor: hostTheme ? hostTheme.accentText : systemColors.highlightedText
@@ -625,12 +630,12 @@ Rectangle {
         return uploadPaths(typeof host.localPaths === "function" ? host.localPaths(urls) : urls.map(url => url.toString()))
     }
 
-    function uploadPaths(paths) {
+    function uploadPaths(paths, folder) {
         if (!canDropUpload || paths.length === 0)
             return false
         const options = form()
         options.uploadPaths = paths
-        options.uploadFolder = browsing && !showTransfers && listing ? listing.path : ""
+        options.uploadFolder = folder || (browsing && !showTransfers && listing ? listing.path : "")
         notice = ""
         showAction = true
         return host.runUploadAction("upload", options)
@@ -641,11 +646,84 @@ Rectangle {
             localPicked = ({})
     }
 
-    function downloadHere() {
+    function downloadHere(folder) {
         if (!localListing || pickedCount === 0)
             return
-        downloadTarget = localListing.path
+        downloadTarget = folder || localListing.path
         measurePicked()
+    }
+
+    // Dragging a row to the other side of the split: local files upload, server files download. Picked rows travel
+    // together. Dropping on a folder row sends them into that folder, anywhere else in the pane into the folder shown.
+    property var paneDrag: null
+    property var paneHover: null
+    property point paneDragAt: Qt.point(0, 0)
+
+    function paneDragItems() {
+        if (!paneDrag)
+            return []
+        if (paneDrag.from === "local")
+            return localPicked[paneDrag.entry.path] ? Object.keys(localPicked) : [paneDrag.entry.path]
+        return picked[childPath(paneDrag.entry.name)] ? Object.keys(picked) : [childPath(paneDrag.entry.name)]
+    }
+
+    function paneDragText() {
+        const items = paneDragItems()
+        const what = items.length === 1 ? paneDrag.entry.name : qsTr("%n items", "", items.length)
+        if (!paneHover)
+            return what
+        const into = paneHover.name || paneHover.folder.split(/[\\/]/).filter(part => part !== "").pop() || paneHover.folder
+        return paneDrag.from === "local" ? qsTr("Upload %1 to %2").arg(what).arg(into)
+                                         : qsTr("Download %1 to %2").arg(what).arg(into)
+    }
+
+    function paneTarget(point) {
+        const toServer = paneDrag.from === "local"
+        const pane = toServer ? serverPane : localPane
+        const list = toServer ? files : localFiles
+        if (!pane.visible || !pane.contains(pane.mapFromItem(root, point.x, point.y)))
+            return null
+        if (toServer ? !(canDropUpload && listing)
+                     : !(canDownload && localListing && localListing.error === "" && !actionRunning))
+            return null
+        const at = list.mapFromItem(root, point.x, point.y)
+        const row = list.contains(at) ? list.itemAt(at.x + list.contentX, at.y + list.contentY) : null
+        if (row && row.modelData.folder)
+            return { side: toServer ? "server" : "local", index: row.index, name: row.modelData.name,
+                     folder: toServer ? childPath(row.modelData.name) : row.modelData.path }
+        return { side: toServer ? "server" : "local", index: -1, name: "", folder: toServer ? listing.path : localListing.path }
+    }
+
+    // Called as a row's mouse moves; true once it has turned into a drag.
+    function trackPaneDrag(from, entry, area, mouse) {
+        if (!splitLocal || !area.pressed || !(mouse.buttons & Qt.LeftButton) || (from === "server" && !canDownload))
+            return false
+        if (!paneDrag) {
+            if (Math.abs(mouse.x - area.pressAt.x) + Math.abs(mouse.y - area.pressAt.y) < 10)
+                return false
+            paneDrag = { from: from, entry: entry }
+        }
+        paneDragAt = area.mapToItem(root, mouse.x, mouse.y)
+        paneHover = paneTarget(paneDragAt)
+        return true
+    }
+
+    function finishPaneDrag() {
+        const target = paneHover
+        const items = paneDragItems()
+        const from = paneDrag ? paneDrag.from : ""
+        paneDrag = null
+        paneHover = null
+        if (!target)
+            return
+        if (from === "local") {
+            if (uploadPaths(items, target.folder))
+                localPicked = ({})
+        } else {
+            if (items.length === 1)
+                pickOnly(items[0].split("/").pop())
+            downloadHere(target.folder)
+        }
     }
 
     // Say what was queued: beside the browser while both sides show, so they stay in view, else in the transfer list.
@@ -1952,14 +2030,22 @@ Rectangle {
                     enabled: !root.dirty && !root.actionRunning
                     onActivated: root.switchBrowseConnection(model[currentIndex])
                 }
+                // With This computer beside it, the server side has its own Up and path, matching that side.
                 ActionButton {
+                    visible: !root.splitLocal
                     text: qsTr("Up")
                     iconName: "up"
                     enabled: !!root.listing && root.listing.path !== "/" && !root.actionRunning
                     onClicked: root.browseTo(root.parentPath(root.listing.path))
                 }
+                Item {
+                    visible: root.splitLocal
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                }
                 Flickable {
                     id: crumbView
+                    visible: !root.splitLocal
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
                     contentWidth: crumbRow.implicitWidth
@@ -2081,13 +2167,62 @@ Rectangle {
                     height: browsePanes.height
                     radius: 12 * root.cornerScale
                     color: root.panelColor
-                    border.color: root.borderColor
+                    border.color: root.paneHover && root.paneHover.side === "server" ? root.accentColor : root.borderColor
+                    border.width: root.paneHover && root.paneHover.side === "server" ? 2 : 1
                     clip: true
+                    RowLayout {
+                        id: serverHeader
+                        objectName: "courierServerHeader"
+                        visible: root.splitLocal
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.topMargin: 6
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 6
+                        spacing: 6
+                        ActionButton {
+                            objectName: "serverUp"
+                            iconName: "up"
+                            tip: qsTr("Up one folder")
+                            Accessible.name: qsTr("Up one folder")
+                            enabled: !!root.listing && root.listing.path !== "/" && !root.actionRunning
+                            onClicked: root.browseTo(root.parentPath(root.listing.path))
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.browseServerName
+                                color: root.textColor
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                objectName: "serverPath"
+                                Layout.fillWidth: true
+                                text: root.listing ? root.listing.path : ""
+                                color: root.mutedColor
+                                font.pixelSize: 11
+                                elide: Text.ElideLeft
+                            }
+                        }
+                        ActionButton {
+                            iconName: "folder"
+                            tip: qsTr("Home folder")
+                            Accessible.name: qsTr("Home folder")
+                            enabled: !!root.listing && !!root.listing.home && root.listing.path !== root.listing.home && !root.actionRunning
+                            onClicked: root.browseTo(root.listing.home)
+                        }
+                    }
                     ListView {
                         id: files
                         objectName: "courierFiles"
                         anchors.fill: parent
                         anchors.margins: 6
+                        anchors.topMargin: serverHeader.visible ? serverHeader.height + 12 : 6
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
                         model: root.entries
@@ -2112,7 +2247,8 @@ Rectangle {
                             width: ListView.view.width - (files.contentHeight > files.height ? 22 : 0)
                             height: 34
                             radius: 7 * root.cornerScale
-                            color: root.picked[root.childPath(modelData.name)] ? root.selectedColor
+                            color: root.paneHover && root.paneHover.side === "server" && root.paneHover.index === index ? root.dropRowColor
+                                   : root.picked[root.childPath(modelData.name)] ? root.selectedColor
                                    : rowMouse.containsMouse ? root.raisedColor : "transparent"
                             Accessible.role: Accessible.ListItem
                             Accessible.name: modelData.name
@@ -2180,8 +2316,18 @@ Rectangle {
                                 hoverEnabled: true
                                 enabled: !root.actionRunning
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                cursorShape: row.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                cursorShape: dragged ? Qt.ClosedHandCursor : row.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                // Keeps the list from scrolling instead while a row is dragged to This computer.
+                                preventStealing: root.splitLocal
+                                property point pressAt
+                                property bool dragged: false
+                                onPressed: mouse => { pressAt = Qt.point(mouse.x, mouse.y); dragged = false }
+                                onPositionChanged: mouse => { if (root.trackPaneDrag("server", row.modelData, rowMouse, mouse)) dragged = true }
+                                onReleased: if (dragged) root.finishPaneDrag()
+                                onCanceled: { root.paneDrag = null; root.paneHover = null; dragged = false }
                                 onClicked: mouse => {
+                                    if (dragged)
+                                        return
                                     files.currentIndex = row.index
                                     files.forceActiveFocus()
                                     if (mouse.button === Qt.RightButton)
@@ -2218,7 +2364,8 @@ Rectangle {
                     height: browsePanes.height
                     radius: 12 * root.cornerScale
                     color: root.panelColor
-                    border.color: root.borderColor
+                    border.color: root.paneHover && root.paneHover.side === "local" ? root.accentColor : root.borderColor
+                    border.width: root.paneHover && root.paneHover.side === "local" ? 2 : 1
                     clip: true
                     ColumnLayout {
                         anchors.fill: parent
@@ -2285,7 +2432,8 @@ Rectangle {
                                 width: ListView.view.width - (localFiles.contentHeight > localFiles.height ? 22 : 0)
                                 height: 34
                                 radius: 7 * root.cornerScale
-                                color: root.localPicked[modelData.path] ? root.selectedColor
+                                color: root.paneHover && root.paneHover.side === "local" && root.paneHover.index === index ? root.dropRowColor
+                                       : root.localPicked[modelData.path] ? root.selectedColor
                                        : localMouse.containsMouse ? root.raisedColor : "transparent"
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: modelData.name
@@ -2341,8 +2489,17 @@ Rectangle {
                                     anchors.fill: parent
                                     anchors.leftMargin: 34
                                     hoverEnabled: true
-                                    cursorShape: localRow.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    cursorShape: dragged ? Qt.ClosedHandCursor : localRow.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    preventStealing: true
+                                    property point pressAt
+                                    property bool dragged: false
+                                    onPressed: mouse => { pressAt = Qt.point(mouse.x, mouse.y); dragged = false }
+                                    onPositionChanged: mouse => { if (root.trackPaneDrag("local", localRow.modelData, localMouse, mouse)) dragged = true }
+                                    onReleased: if (dragged) root.finishPaneDrag()
+                                    onCanceled: { root.paneDrag = null; root.paneHover = null; dragged = false }
                                     onClicked: {
+                                        if (dragged)
+                                            return
                                         localFiles.currentIndex = localRow.index
                                         localFiles.forceActiveFocus()
                                         if (localRow.modelData.folder)
@@ -3056,6 +3213,38 @@ Rectangle {
             iconName: "trash"
             enabled: root.finishedTransfers > 0
             onTriggered: root.control("clear")
+        }
+    }
+
+    // Follows the pointer while a row is dragged between the two sides.
+    Rectangle {
+        objectName: "courierPaneDragGhost"
+        visible: !!root.paneDrag
+        z: 1001
+        x: Math.min(root.paneDragAt.x + 14, root.width - width - 6)
+        y: Math.min(root.paneDragAt.y + 14, root.height - height - 6)
+        width: ghostRow.implicitWidth + 24
+        height: ghostRow.implicitHeight + 14
+        radius: 8 * root.cornerScale
+        color: root.paneHover ? root.accentColor : root.raisedColor
+        border.color: root.paneHover ? root.accentColor : root.borderColor
+        Row {
+            id: ghostRow
+            anchors.centerIn: parent
+            spacing: 6
+            Glyph {
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: root.paneDrag && root.paneDrag.from === "local" ? "export" : "import"
+                ink: root.paneHover ? root.accentTextColor : root.textColor
+            }
+            Text {
+                objectName: "courierPaneDragText"
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.paneDrag ? root.paneDragText() : ""
+                color: root.paneHover ? root.accentTextColor : root.textColor
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
         }
     }
 
