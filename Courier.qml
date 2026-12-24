@@ -77,10 +77,25 @@ Rectangle {
     property string notice: ""
 
     // The server browser: what the last "browse" action listed, opened from the folder's Browse button or from
-    // "Browse the server" on Courier's button in MediaFlo.
+    // "Browse servers" on Courier's button in MediaFlo.
     property bool browsing: false
     property bool browseHidden: false
     property var listing: null
+    // "This computer" beside the server while browsing, as in a two-pane file manager; open or not is remembered,
+    // with the folder shown and where the divider is, in the plugin settings' "view".
+    readonly property var layoutView: saved.view || ({})
+    readonly property bool canSplit: canQueue
+    readonly property bool splitLocal: canSplit && layoutView.split === true
+    property var localListing: null
+    property var localPicked: ({})
+    readonly property var localEntries: localListing ? localListing.entries : []
+    readonly property int localPickedCount: Object.keys(localPicked).length
+    // The window's width before showing "This computer" made it wider, and the width it was given, to undo it.
+    property int grownFrom: 0
+    property int grownTo: 0
+    property string seenLocalHistory: ""
+    // The connection browsed last, which "Browse servers" reopens when Move to isn't one of Courier's.
+    property string lastBrowsedId: ""
     property string browseError: ""
     property int handledRequest: 0
     readonly property bool browseRunning: actionRunning && action.name === "browse"
@@ -195,13 +210,18 @@ Rectangle {
         }
         if ((passwordSaved && !forgetSecret("password")) || (passphraseSaved && !forgetSecret("passphrase")))
             return
-        if (!host.savePluginSettings({ profiles: connections.filter(entry => entry.profileId !== connectionId),
-                                       profileSerial: saved.profileSerial ?? 0 })) {
+        if (!host.savePluginSettings(keepView({ profiles: connections.filter(entry => entry.profileId !== connectionId),
+                                                profileSerial: saved.profileSerial ?? 0 }))) {
             notice = qsTr("Could not remove the connection.")
             return
         }
         restoreConnection()
         notice = qsTr("Connection removed.")
+    }
+
+    // Settings to save, with the window's remembered view carried over.
+    function keepView(next) {
+        return saved.view ? Object.assign({}, next, { view: saved.view }) : next
     }
 
     function save() {
@@ -237,7 +257,7 @@ Rectangle {
             const serial = connectionId === "" ? 0 : Number(connectionId.substring(1))
             next = { profiles, profileSerial: Math.max(saved.profileSerial ?? 0, serial) }
         }
-        if (!host.savePluginSettings(next)) {
+        if (!host.savePluginSettings(keepView(next))) {
             notice = qsTr("Could not save the connection.")
             return false
         }
@@ -281,6 +301,7 @@ Rectangle {
         browsing = true
         showTransfers = false
         browseError = ""
+        lastBrowsedId = connectionId
         const options = form()
         options.browsePath = path
         options.browseHidden = browseHidden
@@ -343,10 +364,42 @@ Rectangle {
         if (menuRequest.serial <= handledRequest)
             return
         handledRequest = menuRequest.serial
-        if (menuRequest.id === "browse" && (!multipleConnections || selectUploadConnection()))
+        if (menuRequest.id === "browse" && selectBrowseConnection())
             browseTo("")
         if (menuRequest.id === "transfers")
             openTransfers()
+    }
+
+    // The connection "Browse servers" opens: the Move to target when it is one of Courier's, else the one browsed
+    // last, else the one in the form.
+    function selectBrowseConnection() {
+        if (multipleConnections) {
+            const target = job.uploadSelected ? (job.uploadTarget ?? "") : null
+            const entry = connections.find(item => item.profileId === target)
+                ?? connections.find(item => item.profileId === lastBrowsedId)
+                ?? connections.find(item => item.profileId === connectionId)
+                ?? connections[0]
+            if (entry && entry.profileId !== connectionId) {
+                if (dirty) {
+                    notice = qsTr("Save or discard your edits before browsing another connection.")
+                    return false
+                }
+                loadForm(entry)
+            }
+        }
+        if (!canBrowse) {
+            notice = qsTr("Enter a server and user name, then save, to browse the server.")
+            return false
+        }
+        return true
+    }
+
+    function switchBrowseConnection(entry) {
+        if (!entry || entry.profileId === connectionId || dirty || actionRunning)
+            return
+        loadForm(entry)
+        listing = null
+        browseTo("")
     }
 
     function selectUploadConnection() {
@@ -534,9 +587,8 @@ Rectangle {
         }
         picked = ({})
         downloadTarget = ""
-        notice = (answer.queued === 1 ? qsTr("Downloading 1 file to %1.").arg(answer.folder) : qsTr("Downloading %1 files to %2.").arg(answer.queued).arg(answer.folder))
         showAction = false
-        openTransfers()
+        reportQueued(answer.queued === 1 ? qsTr("Downloading 1 file to %1.").arg(answer.folder) : qsTr("Downloading %1 files to %2.").arg(answer.queued).arg(answer.folder))
     }
 
     // Pick just this row, as a right-click or double-click on a row that is not picked does.
@@ -570,8 +622,11 @@ Rectangle {
     function uploadDropped(urls) {
         if (!canDropUpload)
             return false
-        const paths = typeof host.localPaths === "function" ? host.localPaths(urls) : urls.map(url => url.toString())
-        if (paths.length === 0)
+        return uploadPaths(typeof host.localPaths === "function" ? host.localPaths(urls) : urls.map(url => url.toString()))
+    }
+
+    function uploadPaths(paths) {
+        if (!canDropUpload || paths.length === 0)
             return false
         const options = form()
         options.uploadPaths = paths
@@ -579,6 +634,103 @@ Rectangle {
         notice = ""
         showAction = true
         return host.runUploadAction("upload", options)
+    }
+
+    function uploadLocalPicked() {
+        if (uploadPaths(Object.keys(localPicked)))
+            localPicked = ({})
+    }
+
+    function downloadHere() {
+        if (!localListing || pickedCount === 0)
+            return
+        downloadTarget = localListing.path
+        measurePicked()
+    }
+
+    // Say what was queued: beside the browser while both sides show, so they stay in view, else in the transfer list.
+    function reportQueued(text) {
+        notice = text
+        if (splitLocal && browsing && typeof host.showMessage === "function")
+            host.showMessage(text, "info", 3500)
+        else
+            openTransfers()
+    }
+
+    function saveView(changes) {
+        return host.savePluginSettings(Object.assign({}, saved, { view: Object.assign({}, layoutView, changes) }))
+    }
+
+    function setSplitLocal(on) {
+        if (on === splitLocal || !saveView({ split: on }))
+            return
+        if (on)
+            showLocal()
+        else {
+            localPicked = ({})
+            shrinkFromSplit()
+        }
+    }
+
+    function showLocal() {
+        growForSplit()
+        if (!localListing)
+            openLocal(layoutView.localPath || "")
+    }
+
+    function openLocal(path) {
+        let answer = null
+        try {
+            answer = JSON.parse(host.queryUpload("local", { localPath: path, browseHidden: browseHidden }))
+        } catch (error) {
+            answer = { path: path, parent: "", entries: [], more: 0, error: qsTr("The files on this computer could not be read.") }
+        }
+        if (!localListing || answer.path !== localListing.path)
+            localPicked = ({})
+        localListing = answer
+        if (answer.error === "" && answer.path !== (layoutView.localPath || ""))
+            saveView({ localPath: answer.path })
+    }
+
+    function toggleLocalPick(path) {
+        const next = Object.assign({}, localPicked)
+        if (next[path])
+            delete next[path]
+        else
+            next[path] = true
+        localPicked = next
+    }
+
+    // Widen a narrow window to fit both sides, and narrow it again when they close, unless it was resized since.
+    function growForSplit() {
+        if (typeof host.windowGeometry !== "function" || typeof host.resizeWindow !== "function")
+            return
+        const shape = host.windowGeometry()
+        if (shape.state === "maximized" || shape.state === "fullScreen" || shape.width >= 1100)
+            return
+        const width = Math.min(shape.availableWidth, Math.max(1100, Math.round(shape.width * 1.8)))
+        if (width <= shape.width)
+            return
+        grownFrom = shape.width
+        grownTo = width
+        host.resizeWindow(width, shape.height)
+    }
+
+    function shrinkFromSplit() {
+        if (grownFrom <= 0 || typeof host.windowGeometry !== "function")
+            return
+        const shape = host.windowGeometry()
+        if (Math.abs(shape.width - grownTo) <= 8 && shape.state !== "maximized" && shape.state !== "fullScreen")
+            host.resizeWindow(grownFrom, shape.height)
+        grownFrom = 0
+    }
+
+    onBrowsingChanged: if (browsing && splitLocal) showLocal()
+    onTransferHistoryChanged: {
+        const newest = transferHistory.length + ":" + JSON.stringify(transferHistory[0] || null)
+        if (newest !== seenLocalHistory && seenLocalHistory !== "" && splitLocal && browsing && localListing)
+            openLocal(localListing.path)
+        seenLocalHistory = newest
     }
 
     function uploaded() {
@@ -596,9 +748,8 @@ Rectangle {
             return
         }
         const failed = Object.keys(answer.errors || {}).length
-        notice = (answer.queued === 1 ? qsTr("Uploading 1 file to %1.").arg(answer.folder) : qsTr("Uploading %1 files to %2.").arg(answer.queued).arg(answer.folder))
-            + (failed > 0 ? " " + (failed === 1 ? qsTr("1 item was left out.") : qsTr("%1 items were left out.").arg(failed)) : "")
-        openTransfers()
+        reportQueued((answer.queued === 1 ? qsTr("Uploading 1 file to %1.").arg(answer.folder) : qsTr("Uploading %1 files to %2.").arg(answer.queued).arg(answer.folder))
+            + (failed > 0 ? " " + (failed === 1 ? qsTr("1 item was left out.") : qsTr("%1 items were left out.").arg(failed)) : ""))
     }
 
     function openBrowseMenu(entry) {
@@ -1786,6 +1937,21 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
+                FormSelect {
+                    objectName: "browseConnection"
+                    visible: root.multipleConnections && root.connections.length > 1
+                    setting: false
+                    Layout.preferredWidth: 180
+                    model: root.connections
+                    textRole: "profileName"
+                    valueRole: "profileId"
+                    currentIndex: model.findIndex(entry => entry.profileId === root.connectionId)
+                    Accessible.name: qsTr("Server to browse")
+                    ToolTip.visible: hovered && root.dirty
+                    ToolTip.text: qsTr("Save or discard your edits before browsing another connection.")
+                    enabled: !root.dirty && !root.actionRunning
+                    onActivated: root.switchBrowseConnection(model[currentIndex])
+                }
                 ActionButton {
                     text: qsTr("Up")
                     iconName: "up"
@@ -1847,6 +2013,15 @@ Rectangle {
                         }
                     }
                 }
+                ActionButton {
+                    objectName: "splitLocalButton"
+                    visible: root.canSplit
+                    text: qsTr("This computer")
+                    iconName: root.splitLocal ? "collapse" : "expand"
+                    tip: root.splitLocal ? qsTr("Hide the files on this computer") : qsTr("Show the files on this computer beside the server's")
+                    Accessible.description: root.splitLocal ? qsTr("Shown") : qsTr("Hidden")
+                    onClicked: root.setSplitLocal(!root.splitLocal)
+                }
                 FormSwitch {
                     setting: false
                     text: qsTr("Hidden items")
@@ -1856,6 +2031,8 @@ Rectangle {
                         root.browseHidden = checked
                         if (root.listing)
                             root.browseTo(root.listing.path)
+                        if (root.splitLocal && root.localListing)
+                            root.openLocal(root.localListing.path)
                     }
                 }
                 ActionButton {
@@ -1864,136 +2041,351 @@ Rectangle {
                     onClicked: root.browseTo(root.listing ? root.listing.path : "")
                 }
             }
-            Rectangle {
+            Item {
+                id: browsePanes
+                objectName: "courierBrowsePanes"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 12 * root.cornerScale
-                color: root.panelColor
-                border.color: root.borderColor
-                clip: true
-                ListView {
-                    id: files
-                    objectName: "courierFiles"
-                    anchors.fill: parent
-                    anchors.margins: 6
+                property Item split: null
+                // The server side's share, from the saved view until the divider is dragged.
+                property real fraction: root.layoutView.fraction || 0.5
+                Component.onCompleted: {
+                    try {
+                        split = Qt.createQmlObject("import MediaFlo.PluginControls 1.0; SplitPane { anchors.fill: parent; minimum: 260; stackWidth: 640; externalFraction: true; handleName: \"courierSplitHandle\" }", browsePanes)
+                    } catch (error) {
+                        split = null
+                    }
+                    if (!split)
+                        return
+                    split.fraction = Qt.binding(() => browsePanes.fraction)
+                    split.showSecond = Qt.binding(() => root.splitLocal)
+                    split.dragged.connect((position, total) => {
+                        if (total <= 0)
+                            return
+                        browsePanes.fraction = Math.min(0.8, Math.max(0.2, position / total))
+                        splitSave.restart()
+                    })
+                    split.first = serverPane
+                    split.second = localPane
+                }
+                Timer {
+                    id: splitSave
+                    interval: 400
+                    onTriggered: root.saveView({ fraction: browsePanes.fraction })
+                }
+                Rectangle {
+                    id: serverPane
+                    objectName: "courierServerPane"
+                    // Placed by the SplitPane when MediaFlo has one; these are for older MediaFlo.
+                    width: root.splitLocal ? Math.round((browsePanes.width - 10) / 2) : browsePanes.width
+                    height: browsePanes.height
+                    radius: 12 * root.cornerScale
+                    color: root.panelColor
+                    border.color: root.borderColor
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    model: root.entries
-                    ScrollBar.vertical: MediaScrollBar {}
-                    opacity: root.browseRunning ? 0.5 : 1
-                    currentIndex: -1
-                    keyNavigationEnabled: true
-                    Keys.onMenuPressed: root.openBrowseMenu(currentItem ? currentItem.modelData : null)
-                    Keys.onSpacePressed: currentItem && root.canDownload ? root.togglePick(currentItem.modelData.name) : undefined
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
-                            root.openBrowseMenu(currentItem ? currentItem.modelData : null)
-                            event.accepted = true
+                    ListView {
+                        id: files
+                        objectName: "courierFiles"
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: root.entries
+                        ScrollBar.vertical: MediaScrollBar {}
+                        opacity: root.browseRunning ? 0.5 : 1
+                        currentIndex: -1
+                        keyNavigationEnabled: true
+                        Keys.onMenuPressed: root.openBrowseMenu(currentItem ? currentItem.modelData : null)
+                        Keys.onSpacePressed: currentItem && root.canDownload ? root.togglePick(currentItem.modelData.name) : undefined
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                                root.openBrowseMenu(currentItem ? currentItem.modelData : null)
+                                event.accepted = true
+                            }
+                        }
+                        delegate: Rectangle {
+                            id: row
+                            required property var modelData
+                            required property int index
+                            border.width: ListView.isCurrentItem && files.activeFocus ? 1 : 0
+                            border.color: root.accentColor
+                            width: ListView.view.width - (files.contentHeight > files.height ? 22 : 0)
+                            height: 34
+                            radius: 7 * root.cornerScale
+                            color: root.picked[root.childPath(modelData.name)] ? root.selectedColor
+                                   : rowMouse.containsMouse ? root.raisedColor : "transparent"
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: modelData.name
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 12
+                                spacing: 10
+                                CheckBox {
+                                    objectName: "pick_" + row.modelData.name
+                                    visible: root.canDownload
+                                    padding: 0
+                                    checked: !!root.picked[root.childPath(row.modelData.name)]
+                                    enabled: !root.actionRunning
+                                    Accessible.name: qsTr("Select %1").arg(row.modelData.name)
+                                    onClicked: root.togglePick(row.modelData.name)
+                                    indicator: Rectangle {
+                                        implicitWidth: 18
+                                        implicitHeight: 18
+                                        radius: 4 * root.cornerScale
+                                        color: parent.checked ? root.accentColor : "transparent"
+                                        border.color: parent.checked ? root.accentColor : root.borderColor
+                                        border.width: 1.5
+                                        Glyph {
+                                            anchors.centerIn: parent
+                                            width: 12
+                                            height: 12
+                                            visible: parent.parent.checked && drawing !== ""
+                                            iconName: "check"
+                                            ink: root.accentTextColor
+                                        }
+                                    }
+                                }
+                                Glyph {
+                                    iconName: row.modelData.folder ? "folder" : "file"
+                                    ink: row.modelData.folder ? root.remoteColor : root.mutedColor
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: row.modelData.name
+                                    color: root.textColor
+                                    font.pixelSize: 13
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    visible: !row.modelData.folder
+                                    text: root.humanSize(row.modelData.size)
+                                    color: root.mutedColor
+                                    font.pixelSize: 12
+                                }
+                                Text {
+                                    visible: root.wide && row.modelData.modified > 0
+                                    Layout.preferredWidth: 130
+                                    horizontalAlignment: Text.AlignRight
+                                    text: new Date(row.modelData.modified * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                                    color: root.mutedColor
+                                    font.pixelSize: 12
+                                }
+                            }
+                            // Click a folder to open it; double-click a file to download it; right-click either for more.
+                            MouseArea {
+                                id: rowMouse
+                                anchors.fill: parent
+                                anchors.leftMargin: root.canDownload ? 34 : 0
+                                hoverEnabled: true
+                                enabled: !root.actionRunning
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: row.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: mouse => {
+                                    files.currentIndex = row.index
+                                    files.forceActiveFocus()
+                                    if (mouse.button === Qt.RightButton)
+                                        root.openBrowseMenu(row.modelData)
+                                    else if (row.modelData.folder)
+                                        root.browseTo(root.childPath(row.modelData.name))
+                                }
+                                onDoubleClicked: mouse => {
+                                    if (mouse.button !== Qt.LeftButton || row.modelData.folder || !root.canDownload)
+                                        return
+                                    root.pickOnly(row.modelData.name)
+                                    root.measurePicked()
+                                }
+                            }
                         }
                     }
-                    delegate: Rectangle {
-                        id: row
-                        required property var modelData
-                        required property int index
-                        border.width: ListView.isCurrentItem && files.activeFocus ? 1 : 0
-                        border.color: root.accentColor
-                        width: ListView.view.width - (files.contentHeight > files.height ? 22 : 0)
-                        height: 34
-                        radius: 7 * root.cornerScale
-                        color: root.picked[root.childPath(modelData.name)] ? root.selectedColor
-                               : rowMouse.containsMouse ? root.raisedColor : "transparent"
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: modelData.name
+                    ZeroState {
+                        id: folderEmpty
+                        objectName: "courierFolderEmpty"
+                        visible: !root.browseRunning && (root.browseError !== "" || (!!root.listing && root.entries.length === 0))
+                        iconName: root.browseError !== "" ? "warning" : "folder"
+                        title: root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
+                        titleColor: root.browseError !== "" ? root.badColor : root.textColor
+                        hint: root.browseError !== "" ? root.browseError : root.canDropUpload ? qsTr("Drop files here to upload them to this folder.") : ""
+                    }
+                }
+                // This computer: upload what is picked here to the server folder, or download what is picked there here.
+                Rectangle {
+                    id: localPane
+                    objectName: "courierLocalPane"
+                    visible: root.splitLocal
+                    x: serverPane.width + 10
+                    width: Math.max(0, browsePanes.width - x)
+                    height: browsePanes.height
+                    radius: 12 * root.cornerScale
+                    color: root.panelColor
+                    border.color: root.borderColor
+                    clip: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        spacing: 6
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 12
-                            spacing: 10
-                            CheckBox {
-                                objectName: "pick_" + row.modelData.name
-                                visible: root.canDownload
-                                padding: 0
-                                checked: !!root.picked[root.childPath(row.modelData.name)]
-                                enabled: !root.actionRunning
-                                Accessible.name: qsTr("Select %1").arg(row.modelData.name)
-                                onClicked: root.togglePick(row.modelData.name)
-                                indicator: Rectangle {
-                                    implicitWidth: 18
-                                    implicitHeight: 18
-                                    radius: 4 * root.cornerScale
-                                    color: parent.checked ? root.accentColor : "transparent"
-                                    border.color: parent.checked ? root.accentColor : root.borderColor
-                                    border.width: 1.5
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 4
+                            spacing: 6
+                            ActionButton {
+                                objectName: "localUp"
+                                iconName: "up"
+                                tip: qsTr("Up one folder")
+                                Accessible.name: qsTr("Up one folder")
+                                enabled: !!root.localListing && root.localListing.parent !== ""
+                                onClicked: root.openLocal(root.localListing.parent)
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text {
+                                    text: qsTr("This computer")
+                                    color: root.textColor
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    objectName: "localPath"
+                                    Layout.fillWidth: true
+                                    text: root.localListing ? root.localListing.path : ""
+                                    color: root.mutedColor
+                                    font.pixelSize: 11
+                                    elide: Text.ElideLeft
+                                }
+                            }
+                            ActionButton {
+                                iconName: "folder"
+                                tip: qsTr("Home folder")
+                                Accessible.name: qsTr("Home folder")
+                                enabled: !!root.localListing && root.localListing.path !== root.localListing.home
+                                onClicked: root.openLocal(root.localListing.home)
+                            }
+                        }
+                        ListView {
+                            id: localFiles
+                            objectName: "courierLocalFiles"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: root.localEntries
+                            ScrollBar.vertical: MediaScrollBar {}
+                            currentIndex: -1
+                            keyNavigationEnabled: true
+                            Keys.onSpacePressed: currentItem ? root.toggleLocalPick(currentItem.modelData.path) : undefined
+                            Keys.onReturnPressed: currentItem && currentItem.modelData.folder ? root.openLocal(currentItem.modelData.path) : undefined
+                            Keys.onBackPressed: root.localListing && root.localListing.parent !== "" ? root.openLocal(root.localListing.parent) : undefined
+                            delegate: Rectangle {
+                                id: localRow
+                                required property var modelData
+                                required property int index
+                                border.width: ListView.isCurrentItem && localFiles.activeFocus ? 1 : 0
+                                border.color: root.accentColor
+                                width: ListView.view.width - (localFiles.contentHeight > localFiles.height ? 22 : 0)
+                                height: 34
+                                radius: 7 * root.cornerScale
+                                color: root.localPicked[modelData.path] ? root.selectedColor
+                                       : localMouse.containsMouse ? root.raisedColor : "transparent"
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: modelData.name
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 12
+                                    spacing: 10
+                                    CheckBox {
+                                        objectName: "localPick_" + localRow.modelData.name
+                                        padding: 0
+                                        checked: !!root.localPicked[localRow.modelData.path]
+                                        Accessible.name: qsTr("Select %1").arg(localRow.modelData.name)
+                                        onClicked: root.toggleLocalPick(localRow.modelData.path)
+                                        indicator: Rectangle {
+                                            implicitWidth: 18
+                                            implicitHeight: 18
+                                            radius: 4 * root.cornerScale
+                                            color: parent.checked ? root.accentColor : "transparent"
+                                            border.color: parent.checked ? root.accentColor : root.borderColor
+                                            border.width: 1.5
+                                            Glyph {
+                                                anchors.centerIn: parent
+                                                width: 12
+                                                height: 12
+                                                visible: parent.parent.checked && drawing !== ""
+                                                iconName: "check"
+                                                ink: root.accentTextColor
+                                            }
+                                        }
+                                    }
                                     Glyph {
-                                        anchors.centerIn: parent
-                                        width: 12
-                                        height: 12
-                                        visible: parent.parent.checked && drawing !== ""
-                                        iconName: "check"
-                                        ink: root.accentTextColor
+                                        iconName: localRow.modelData.folder ? "folder" : "file"
+                                        ink: localRow.modelData.folder ? root.accentColor : root.mutedColor
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: localRow.modelData.name
+                                        color: root.textColor
+                                        font.pixelSize: 13
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        visible: !localRow.modelData.folder
+                                        text: root.humanSize(localRow.modelData.size)
+                                        color: root.mutedColor
+                                        font.pixelSize: 12
+                                    }
+                                }
+                                // Click a folder to open it, or a file to pick it.
+                                MouseArea {
+                                    id: localMouse
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 34
+                                    hoverEnabled: true
+                                    cursorShape: localRow.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        localFiles.currentIndex = localRow.index
+                                        localFiles.forceActiveFocus()
+                                        if (localRow.modelData.folder)
+                                            root.openLocal(localRow.modelData.path)
+                                        else
+                                            root.toggleLocalPick(localRow.modelData.path)
                                     }
                                 }
                             }
-                            Glyph {
-                                iconName: row.modelData.folder ? "folder" : "file"
-                                ink: row.modelData.folder ? root.remoteColor : root.mutedColor
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.modelData.name
-                                color: root.textColor
-                                font.pixelSize: 13
-                                elide: Text.ElideMiddle
-                            }
-                            Text {
-                                visible: !row.modelData.folder
-                                text: root.humanSize(row.modelData.size)
-                                color: root.mutedColor
-                                font.pixelSize: 12
-                            }
-                            Text {
-                                visible: root.wide && row.modelData.modified > 0
-                                Layout.preferredWidth: 130
-                                horizontalAlignment: Text.AlignRight
-                                text: new Date(row.modelData.modified * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)
-                                color: root.mutedColor
-                                font.pixelSize: 12
+                            ZeroState {
+                                objectName: "courierLocalEmpty"
+                                anchors.fill: parent
+                                visible: !!root.localListing && (root.localListing.error !== "" || root.localEntries.length === 0)
+                                iconName: root.localListing && root.localListing.error !== "" ? "warning" : "folder"
+                                title: root.localListing && root.localListing.error !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
+                                titleColor: root.localListing && root.localListing.error !== "" ? root.badColor : root.textColor
+                                hint: root.localListing ? root.localListing.error : ""
                             }
                         }
-                        // Click a folder to open it; double-click a file to download it; right-click either for more.
-                        MouseArea {
-                            id: rowMouse
-                            anchors.fill: parent
-                            anchors.leftMargin: root.canDownload ? 34 : 0
-                            hoverEnabled: true
-                            enabled: !root.actionRunning
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            cursorShape: row.modelData.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: mouse => {
-                                files.currentIndex = row.index
-                                files.forceActiveFocus()
-                                if (mouse.button === Qt.RightButton)
-                                    root.openBrowseMenu(row.modelData)
-                                else if (row.modelData.folder)
-                                    root.browseTo(root.childPath(row.modelData.name))
+                        Flow {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 4
+                            Layout.bottomMargin: 2
+                            spacing: 8
+                            ActionButton {
+                                objectName: "uploadPicked"
+                                text: root.localPickedCount > 1 ? qsTr("Upload %n items", "", root.localPickedCount) : qsTr("Upload")
+                                iconName: "export"
+                                tip: root.listing ? qsTr("Upload what is selected here to %1").arg(root.listing.path) : ""
+                                enabled: root.localPickedCount > 0 && !!root.listing && root.canDropUpload
+                                onClicked: root.uploadLocalPicked()
                             }
-                            onDoubleClicked: mouse => {
-                                if (mouse.button !== Qt.LeftButton || row.modelData.folder || !root.canDownload)
-                                    return
-                                root.pickOnly(row.modelData.name)
-                                root.measurePicked()
+                            ActionButton {
+                                objectName: "downloadHere"
+                                visible: root.canDownload
+                                text: root.pickedCount > 1 ? qsTr("Download %n items here", "", root.pickedCount) : qsTr("Download here")
+                                iconName: "import"
+                                tip: root.localListing ? qsTr("Download what is selected on the server to %1").arg(root.localListing.path) : ""
+                                enabled: root.pickedCount > 0 && !!root.localListing && root.localListing.error === "" && !root.actionRunning
+                                onClicked: root.downloadHere()
                             }
                         }
                     }
-                }
-                ZeroState {
-                    id: folderEmpty
-                    objectName: "courierFolderEmpty"
-                    visible: !root.browseRunning && (root.browseError !== "" || (!!root.listing && root.entries.length === 0))
-                    iconName: root.browseError !== "" ? "warning" : "folder"
-                    title: root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
-                    titleColor: root.browseError !== "" ? root.badColor : root.textColor
-                    hint: root.browseError !== "" ? root.browseError : root.canDropUpload ? qsTr("Drop files here to upload them to this folder.") : ""
                 }
             }
             Hint {
@@ -2575,6 +2967,15 @@ Rectangle {
             height: visible ? implicitHeight : 0
             enabled: browseMenu.pickCount > 0 && !root.actionRunning
             onTriggered: root.downloadTo()
+        }
+        MenuItem {
+            objectName: "browseMenuDownloadHere"
+            text: qsTr("Download to This computer")
+            tip: root.localListing ? qsTr("Download to %1, the folder open beside the server").arg(root.localListing.path) : ""
+            visible: root.canDownload && root.splitLocal && !!root.localListing
+            height: visible ? implicitHeight : 0
+            enabled: browseMenu.pickCount > 0 && !root.actionRunning
+            onTriggered: root.downloadHere()
         }
         MenuSeparator { visible: root.canDownload }
         MenuItem {

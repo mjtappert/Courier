@@ -475,6 +475,22 @@ class CourierTests(unittest.TestCase):
             courier.action("browse", self.options(server, browsePath="/missing"), host)
         self.assertIn("/missing does not exist", str(raised.exception))
 
+    def test_local_listing_puts_folders_first_hides_dot_files_and_falls_back_home(self):
+        base = Path(self.data) / "local-browse"
+        (base / "Extras").mkdir(parents=True)
+        (base / ".cache").mkdir()
+        (base / "b.mkv").write_bytes(b"x" * 10)
+        (base / "A.mkv").write_bytes(b"x" * 5)
+        listed = json.loads(courier.query("local", {"localPath": str(base)}, None))
+        self.assertEqual([entry["name"] for entry in listed["entries"]], ["Extras", "A.mkv", "b.mkv"])
+        self.assertEqual(listed["entries"][1]["size"], 5)
+        self.assertEqual(listed["parent"], str(base.parent))
+        shown = courier.list_local({"localPath": str(base), "browseHidden": True})
+        self.assertIn(".cache", [entry["name"] for entry in shown["entries"]])
+        missing = courier.list_local({"localPath": str(base / "gone")})
+        self.assertEqual(missing["path"], os.path.expanduser("~"))
+        self.assertEqual(courier.list_local({"localPath": os.path.abspath(os.sep)})["parent"], "")
+
     def test_background_uploads_are_queued_sent_on_one_connection_and_staged_files_removed(self):
         server = self.start()
         host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])

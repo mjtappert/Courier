@@ -42,9 +42,20 @@ Automation; if you hide or remove that connection, choose another destination be
 passphrases are kept separately in the system keyring and removed when you remove their connection. Older MediaFlo
 versions support only the original single-connection setup.
 
-To look through the server, click **Browse** beside the folder, or, while the server is the upload target, click
-**Courier ▾** in MediaFlo's header and pick **Browse the server**. Click a folder to open it, use the path above the
-list to go back, and click **Upload here** to send uploads to the folder you are in.
+To look through a server, click **Browse** beside the folder, or click **Courier ▾** in MediaFlo's header and pick
+**Browse servers**, whatever **Move to** is set to. Courier opens the connection that is the upload target, or else the
+one you browsed last. With more than one connection, pick another from the list at the top left of the browser. Click a
+folder to open it, use the path above the list to go back, and click **Upload here** to send uploads to the folder you
+are in.
+
+Click **This computer** to show your own files beside the server's, like a two-pane FTP program. Tick files on either
+side, then click **Upload** to send the ticked local files to the server folder you are in, or **Download here** (also
+in a server item's menu as **Download to This computer**) to bring the ticked server files into the local folder you
+are in. Drag the divider to resize the two sides. Courier remembers whether the split is open, the local folder and
+the divider position. On a narrow window the two sides stack; with MediaFlo 1.14.5 or later, Courier widens the window
+when you open the split and puts it back when you close it.
+
+![Browsing a server beside This computer](docs/screenshots/browse-split-light.png)
 
 ## Open Courier as an app
 

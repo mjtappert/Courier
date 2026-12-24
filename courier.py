@@ -10,7 +10,7 @@ MediaFlo loads this file as the plugin's upload adapter and calls, on a worker t
   "download" queues options["downloadPaths"] to download into options["downloadFolder"] for MediaFlo to reprocess;
   "signin" signs in again, with questions answered, and retries the transfers that could not sign in on their own.
 - query(name, options, host): quick, on the window's thread: the transfer queue's "status", and "pause", "resume",
-  "cancel" and "clear" for some or all transfers.
+  "cancel" and "clear" for some or all transfers; "local" lists a folder on this computer.
 - resume(options, host): when MediaFlo starts, carry on with the transfers left unfinished.
 
 The transfer queue sends one file at a time, or up to five (the simultaneous setting), on Courier's own threads. A
@@ -606,6 +606,48 @@ def browse(options, host):
     host.memory["browse"] = (connection, host.memory["browse"][1], time.monotonic())
     return json.dumps({"path": folder, "root": root, "home": home, "entries": entries[:BROWSE_LIMIT],
                        "more": max(0, len(entries) - BROWSE_LIMIT)})
+
+
+def local_hidden(entry):
+    if entry.name.startswith("."):
+        return True
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0))
+
+
+def list_local(options):
+    """The folder options["localPath"] on this computer (the home folder when empty or gone), for the window's
+    "This computer" side, as {"path", "parent", "home", "entries": [{"name", "path", "folder", "size", "modified"}],
+    "more", "error"}. "parent" is "" at the top of a drive. Hidden entries are left out unless options["browseHidden"]."""
+    home = os.path.expanduser("~")
+    asked = str(options.get("localPath") or "").strip()
+    path = os.path.abspath(os.path.expanduser(asked)) if asked else home
+    if not os.path.isdir(path):
+        path = home
+    parent = os.path.dirname(path)
+    answer = {"path": path, "parent": "" if parent == path else parent, "home": home, "entries": [], "more": 0, "error": ""}
+    hidden = bool(options.get("browseHidden"))
+    entries = []
+    try:
+        with os.scandir(path) as listing:
+            for entry in listing:
+                try:
+                    if not hidden and local_hidden(entry):
+                        continue
+                    folder = entry.is_dir()
+                    info = entry.stat()
+                except OSError:
+                    continue
+                entries.append({"name": entry.name, "path": entry.path, "folder": folder,
+                                "size": 0 if folder else info.st_size, "modified": int(info.st_mtime)})
+    except PermissionError:
+        answer["error"] = f"You can't open {path}: permission denied."
+    except OSError as error:
+        answer["error"] = f"Could not open {path}: {error.strerror or error}"
+    entries.sort(key=lambda item: (not item["folder"], item["name"].casefold()))
+    answer["entries"] = entries[:BROWSE_LIMIT]
+    answer["more"] = max(0, len(entries) - BROWSE_LIMIT)
+    return answer
 
 
 # Downloading for reprocessing --------------------------------------------------------------------------------------
@@ -1396,7 +1438,9 @@ def resume(_options, host):
 def query(name, options, host):
     """Quick questions from Courier's window: "status" as JSON; "pause", "resume", "cancel" and "clear" for
     options["ids"] or, without it, every transfer; "clearHistory"; "taken" when MediaFlo has the downloaded
-    options["files"]."""
+    options["files"]; "local" lists a folder on this computer (see list_local)."""
+    if name == "local":
+        return json.dumps(list_local(options))
     queue = transfers(host)
     if name in ("pause", "resume", "cancel", "clear", "clearHistory"):
         ids = options.get("ids")
