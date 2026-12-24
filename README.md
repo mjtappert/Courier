@@ -131,6 +131,9 @@ MediaFlo's status bar.
 
 - Each file is sent as `name.part`, checked for size, then renamed, so the server never shows half a file.
 - Files already on the server are kept unless **Replace files already on the server** is on.
+- When downloading, a file already on this computer is kept (one the same size counts as downloaded) unless
+  **Replace files already on this computer when downloading** is on. The new copy arrives as `name.part` and only
+  replaces the old file once complete.
 - **After uploading** can keep the local files or delete them. They are deleted only when every file of that change
   uploaded.
 - Undo in MediaFlo changes only files on this computer. Uploaded copies stay on the server.

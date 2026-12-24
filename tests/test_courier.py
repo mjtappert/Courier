@@ -628,6 +628,26 @@ class CourierTests(unittest.TestCase):
         self.assertGreater(answer["free"], 0)
         self.assertEqual(courier.transfers(host).status()["items"], [])
 
+    def test_downloads_keep_files_already_here_unless_overwrite_downloads_is_on(self):
+        server = self.start()
+        host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
+        (self.remote / "media").mkdir()
+        (self.remote / "media/a.mkv").write_bytes(b"server")
+        downloads = self.local / "downloads"
+        downloads.mkdir()
+        (downloads / "a.mkv").write_bytes(b"mine")
+        fetch = dict(downloadPaths=["/media/a.mkv"], downloadFolder=str(downloads))
+        courier.action("download", self.options(server, **fetch), host)
+        queue = settled(host)
+        failed = [item for item in queue.status()["items"] if item["state"] == "failed"]
+        self.assertIn("Replace files already on this computer", failed[0]["error"])
+        self.assertEqual((downloads / "a.mkv").read_bytes(), b"mine")
+        courier.query("clear", self.options(server), host)
+        courier.action("download", self.options(server, overwriteDownloads=True, **fetch), host)
+        settled(host)
+        self.assertEqual((downloads / "a.mkv").read_bytes(), b"server")
+        self.assertFalse((downloads / "a.mkv.part").exists())
+
     def test_a_reprocessed_download_replaces_its_original_and_prunes_empty_folders(self):
         server = self.start()
         host = BackgroundHost(self.data, {"password": PASSWORD}, choices=[1])
