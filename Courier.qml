@@ -1088,7 +1088,8 @@ Rectangle {
                     contentItem: ColumnLayout {
                         spacing: 8
                         Text {
-                            text: qsTr("About Courier")
+                            objectName: "courierAboutTitle"
+                            text: root.job.pluginVersion ? qsTr("About Courier %1").arg(root.job.pluginVersion) : qsTr("About Courier")
                             color: root.textColor
                             font.pixelSize: 14
                             font.weight: Font.Bold
