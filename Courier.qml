@@ -158,6 +158,7 @@ Rectangle {
             keyFile: keyField.text.trim(),
             folder: folderField.text.trim(),
             overwrite: overwriteSwitch.checked,
+            overwriteDownloads: overwriteDownloadsSwitch.checked,
             afterUpload: afterChoice.currentValue,
             simultaneous: simultaneousChoice.currentValue || 1,
             replaceDownloaded: replaceSwitch.checked,
@@ -178,6 +179,7 @@ Rectangle {
         keyField.text = options.keyFile || ""
         folderField.text = options.folder || ""
         overwriteSwitch.checked = options.overwrite === true
+        overwriteDownloadsSwitch.checked = options.overwriteDownloads === true
         afterChoice.currentIndex = Math.max(0, afterChoice.indexOfValue(options.afterUpload || "keep"))
         simultaneousChoice.currentIndex = Math.max(0, simultaneousChoice.indexOfValue(Number(options.simultaneous) || 1))
         replaceSwitch.checked = options.replaceDownloaded !== false
@@ -1995,6 +1997,12 @@ Rectangle {
                                 { text: qsTr("5 at a time"), value: 5 }
                             ]
                         }
+                    }
+                    FormSwitch {
+                        id: overwriteDownloadsSwitch
+                        objectName: "overwriteDownloads"
+                        Layout.fillWidth: true
+                        text: qsTr("Replace files already on this computer when downloading")
                     }
                     FormSwitch {
                         id: replaceSwitch

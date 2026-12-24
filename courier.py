@@ -74,6 +74,7 @@ def settings(options):
         "keyFile": str(options.get("keyFile") or "").strip(),
         "folder": folder.rstrip("/") or ("/" if folder.startswith("/") else ""),
         "overwrite": bool(options.get("overwrite")),
+        "overwriteDownloads": bool(options.get("overwriteDownloads")),
         "afterUpload": "delete" if options.get("afterUpload") == "delete" else "keep",
         "replaceDownloaded": options.get("replaceDownloaded", True) is not False,
         "removeDownloaded": options.get("removeDownloaded", True) is not False,
@@ -1202,12 +1203,14 @@ class Transfers:
     def get(self, sftp, item):
         local = Path(item["local"])
         size = item["size"] = sftp.stat(item["remote"]).st_size or 0
-        if local.exists():
+        # With Replace off, a file already here is kept: one the same size counts as downloaded already.
+        if local.exists() and not (item.get("overwrite") and local.is_file()):
             if local.is_file() and local.stat().st_size == size:
                 item["done"] = size
                 self.downloaded(item)
                 return
-            raise RuntimeError(f"{local} is already on this computer.")
+            raise RuntimeError(f"{local} is already on this computer. Turn on Replace files already on this computer "
+                               "in Courier to replace it.")
         part = partial(local)
         offset = part.stat().st_size if item.get("started") and part.is_file() else 0
         offset = offset if offset <= size else 0
@@ -1293,6 +1296,7 @@ def download(options, host):
 
 def add_downloads(queue, options, host):
     paths, folder = download_request(options)
+    found = settings(options)
     host.report("Finding the files to download…", 0.0)
     wanted, errors = wanted_files(queue, paths, options, host)
     for remote, relative, size in wanted:
@@ -1301,7 +1305,7 @@ def add_downloads(queue, options, host):
         except RuntimeError as error:
             errors[remote] = str(error)
             continue
-        queue.add("download", str(local), remote, size=size)
+        queue.add("download", str(local), remote, size=size, overwrite=found["overwriteDownloads"])
     queue.changed()
     queue.start()
     text = f"Downloading {len(wanted)} file{'s' if len(wanted) != 1 else ''} to {folder}"
