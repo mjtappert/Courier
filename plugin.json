@@ -5,6 +5,7 @@
   "icon": "server",
   "logo": "logo.svg",
   "version": "0.5.0",
+  "mediaflo": "1.14.5",
   "entry": "Courier.qml",
   "upload": "courier.py",
   "updates": "mjtappert/Courier",
