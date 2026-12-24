@@ -106,6 +106,9 @@ MediaFlo's status bar.
 - Each file can be paused, resumed, or cancelled, or all of them with **Pause all**, **Resume all**, and
   **Cancel all**. **Clear finished** tidies the list.
 - A paused or interrupted file carries on where it stopped, even after MediaFlo restarts.
+- **History** lists transfers that finished, failed, or were cancelled, grouped by day like MediaFlo's Automation
+  history, and **Clear history** empties it. MediaFlo shows a short message when a batch of transfers ends. Both need
+  MediaFlo 1.14.5 or later.
 - If Courier can't sign in on its own (for example, it needs a one-time code), the queue shows a **Sign in** button.
 - Right-click a transfer, or select it and press the **Menu** key, to pause, resume, retry, or cancel it, show its
   file on this computer, or open its folder on the server. **Space** pauses or resumes the selected transfer, **Delete**

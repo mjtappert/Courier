@@ -718,6 +718,8 @@ ACTIVE = ("queued", "running")
 UNFINISHED = ("queued", "running", "paused", "failed")
 # Item fields that only matter while Courier runs; the rest is saved so transfers carry on after a restart.
 RUNTIME = ("rate", "stop", "mark")
+# Finished, failed and cancelled transfers kept for the window's history, newest last.
+HISTORY = 300
 
 
 class Paused(Exception):
@@ -787,6 +789,7 @@ class Transfers:
         self.options = {}
         self.items = []
         self.finished = []
+        self.history = []
         self.workers = 0
         self.connection = None
         self.sign_in = ""
@@ -799,6 +802,7 @@ class Transfers:
         if isinstance(data, dict):
             self.options = data.get("options") if isinstance(data.get("options"), dict) else {}
             self.finished = [str(path) for path in data.get("finished") or []]
+            self.history = [entry for entry in data.get("history") or [] if isinstance(entry, dict)][-HISTORY:]
             for item in data.get("items") or []:
                 if isinstance(item, dict) and item.get("state") in UNFINISHED and item.get("kind") in ("upload", "download"):
                     item["state"] = "queued" if item["state"] == "running" else item["state"]
@@ -811,7 +815,7 @@ class Transfers:
         with self.lock:
             items = [{key: value for key, value in item.items() if key not in RUNTIME}
                      for item in self.items if item["state"] in UNFINISHED]
-            data = {"options": self.options, "finished": self.finished, "items": items}
+            data = {"options": self.options, "finished": self.finished, "items": items, "history": self.history}
             self.saved = time.monotonic()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -859,8 +863,17 @@ class Transfers:
                       for state in ("queued", "running", "paused", "failed", "done", "cancelled")}
             rate = sum(item.get("rate") or 0 for item in self.items if item["state"] == "running")
             return {"items": items, "counts": counts, "speed": human_speed(rate) if rate else "", "signIn": self.sign_in,
-                    "finished": list(self.finished), "simultaneous": settings(self.options)["simultaneous"],
+                    "finished": list(self.finished), "history": list(self.history), "simultaneous": settings(self.options)["simultaneous"],
                     "profileId": self.options.get("profileId", ""), "submitting": self.submit.locked()}
+
+    def remember(self, item):
+        """Add a transfer that ended (done, failed or cancelled) to the history, with the time in milliseconds."""
+        with self.lock:
+            self.history.append({"time": int(time.time() * 1000), "kind": item["kind"], "state": item["state"],
+                                 "name": posixpath.basename(item["remote"]) if item["kind"] == "download" else Path(item["local"]).name,
+                                 "local": item["local"], "remote": item["remote"], "size": item.get("size") or 0,
+                                 "error": item.get("error", "")})
+            del self.history[:-HISTORY]
 
     # Adding and controlling
 
@@ -877,7 +890,8 @@ class Transfers:
             return item
 
     def control(self, name, ids=None):
-        """Pause, resume, cancel or (for finished ones) clear the items with these ids, or all of them."""
+        """Pause, resume, cancel or (for finished ones) clear the items with these ids, or all of them; or clear the
+        history ("clearHistory")."""
         wanted = None if ids is None else {int(identifier) for identifier in ids}
         cleanup = []
         with self.lock:
@@ -899,11 +913,14 @@ class Transfers:
                         item["stop"] = "cancel"
                     else:
                         item["state"] = "cancelled"
+                        self.remember(item)
                         cleanup.append(item)
                 elif name == "clear" and state in ("done", "cancelled"):
                     self.items.remove(item)
             if name == "resume":
                 self.sign_in = ""
+            if name == "clearHistory":
+                self.history = []
         for item in cleanup:
             self.discard(item, None)
         self.changed()
@@ -1029,6 +1046,8 @@ class Transfers:
                 finally:
                     item.pop("stop", None)
                     item["rate"] = 0.0
+                if item["state"] != "paused":
+                    self.remember(item)
                 self.changed()
         finally:
             if sftp is not None:
@@ -1045,6 +1064,7 @@ class Transfers:
             for item in self.items:
                 if item["state"] == "queued":
                     item.update(state="failed", error=message)
+                    self.remember(item)
             self.sign_in = message
 
     def settle(self):
@@ -1375,9 +1395,10 @@ def resume(_options, host):
 
 def query(name, options, host):
     """Quick questions from Courier's window: "status" as JSON; "pause", "resume", "cancel" and "clear" for
-    options["ids"] or, without it, every transfer; "taken" when MediaFlo has the downloaded options["files"]."""
+    options["ids"] or, without it, every transfer; "clearHistory"; "taken" when MediaFlo has the downloaded
+    options["files"]."""
     queue = transfers(host)
-    if name in ("pause", "resume", "cancel", "clear"):
+    if name in ("pause", "resume", "cancel", "clear", "clearHistory"):
         ids = options.get("ids")
         # A submission can be waiting for a sign-in prompt on the UI thread.
         if not queue.submit.acquire(blocking=False):
