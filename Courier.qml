@@ -669,10 +669,32 @@ Rectangle {
         property string hint: ""
         property color titleColor: root.textColor
         readonly property bool dropping: visible && uploadDrop.welcome
+        readonly property string dropTitle: qsTr("Drop to upload to %1").arg(root.dropFolder || qsTr("the upload folder"))
+        // MediaFlo 1.14.6 and later draw this with their own EmptyState. Naming dropTarget makes creating it fail on
+        // older versions, which lack the drop properties, so the copy below stays for them, and for a coloured title,
+        // which EmptyState does not offer.
+        property Item shared: null
+        readonly property bool useShared: shared !== null && Qt.colorEqual(titleColor, root.textColor)
         anchors.fill: parent
+        Component.onCompleted: {
+            try {
+                shared = Qt.createQmlObject("import MediaFlo.PluginControls 1.0; EmptyState { anchors.fill: parent; dropTarget: false }",
+                                            zero, "CourierZeroState")
+                shared.visible = Qt.binding(() => zero.useShared)
+                shared.dropping = Qt.binding(() => zero.dropping)
+                shared.dropColor = Qt.binding(() => root.accentColor)
+                shared.iconName = Qt.binding(() => zero.iconName)
+                shared.title = Qt.binding(() => zero.title)
+                shared.dropTitle = Qt.binding(() => zero.dropTitle)
+                shared.hint = Qt.binding(() => zero.hint)
+            } catch (error) {
+                if (shared) shared.destroy()
+                shared = null
+            }
+        }
         Rectangle {
             anchors.fill: parent
-            visible: zero.dropping
+            visible: zero.dropping && !zero.useShared
             radius: 12 * root.cornerScale
             color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12)
             border.width: 2
@@ -680,6 +702,7 @@ Rectangle {
         }
         Column {
             anchors.centerIn: parent
+            visible: !zero.useShared
             width: Math.min(parent.width - 48, 380)
             spacing: 8
             scale: zero.dropping ? 1.04 : 1
@@ -695,7 +718,7 @@ Rectangle {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: zero.dropping ? qsTr("Drop to upload to %1").arg(root.dropFolder || qsTr("the upload folder")) : zero.title
+                text: zero.dropping ? zero.dropTitle : zero.title
                 color: zero.dropping ? root.textColor : zero.titleColor
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
