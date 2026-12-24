@@ -838,7 +838,8 @@ Rectangle {
             rightPadding: 8
             highlighted: select.highlightedIndex === index
             contentItem: Text {
-                text: option.modelData.text
+                text: typeof option.modelData === "object" && option.modelData !== null
+                      ? (option.modelData[select.textRole] ?? "") : String(option.modelData)
                 color: root.textColor
                 font.pixelSize: select.font.pixelSize
                 verticalAlignment: Text.AlignVCenter
