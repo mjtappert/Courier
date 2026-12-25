@@ -526,7 +526,7 @@ Rectangle {
     }
 
     function control(name, ids) {
-        queryTransfers(name, ids === undefined ? {} : { ids: ids })
+        return queryTransfers(name, ids === undefined ? {} : { ids: ids })
     }
 
     function togglePick(name) {
@@ -955,6 +955,159 @@ Rectangle {
                : state === "running" ? accentColor : mutedColor
     }
 
+    // Remote control (MediaFlo 1.17.0 and later): the transfer queue, a few settings and the main actions, for
+    // MediaFlo on the user's other computers. Connection names only: no server addresses, user names or secrets.
+    readonly property bool canRemote: !!host && job.remoteControl === true && typeof host.setRemote === "function"
+    property int handledRemote: 0
+    readonly property bool remoteEditable: supported && !dirty
+    readonly property string remoteConnectionName: {
+        const entry = connections.find(item => item.profileId === connectionId)
+        return entry && entry.profileName ? entry.profileName : ""
+    }
+    readonly property var remoteDescription: {
+        const counts = transferCounts
+        const parts = [(counts.running || 0) > 0 ? qsTr("Sending %1").arg(counts.running) : "",
+                       (counts.queued || 0) > 0 ? qsTr("%1 waiting").arg(counts.queued) : "",
+                       (counts.paused || 0) > 0 ? qsTr("%1 paused").arg(counts.paused) : "",
+                       (counts.failed || 0) > 0 ? qsTr("%1 failed").arg(counts.failed) : "",
+                       transferState.speed || ""].filter(part => part !== "")
+        const summary = !supported || !canBrowse ? qsTr("Not set up yet")
+            : (transferState.signIn ? qsTr("Waiting to sign in on this computer") + " · " : "")
+              + (parts.length ? parts.join(" · ") : qsTr("No transfers"))
+              + (remoteConnectionName !== "" ? " · " + remoteConnectionName : "")
+        const settings = []
+        if (multipleConnections && connections.length > 1)
+            settings.push({ key: "connection", type: "choice", label: qsTr("Connection"), value: connectionId,
+                            note: qsTr("The server that files sent from here go to"),
+                            enabled: remoteEditable && !actionRunning,
+                            options: connections.map((entry, index) => ({ value: entry.profileId,
+                                label: entry.profileName || qsTr("Connection %1").arg(index + 1) })) })
+        settings.push(
+            { key: "folder", type: "text", label: qsTr("Upload folder"), value: folderField.text,
+              placeholder: qsTr("The home folder"), enabled: remoteEditable },
+            { key: "simultaneous", type: "choice", label: qsTr("Files at a time"),
+              value: String(simultaneousChoice.currentValue || 1), enabled: remoteEditable,
+              options: [1, 2, 3, 4, 5].map(count => ({ value: String(count),
+                  label: count === 1 ? qsTr("One at a time") : qsTr("%1 at a time").arg(count) })) },
+            { key: "overwrite", type: "switch", label: qsTr("Replace files already on the server"),
+              value: overwriteSwitch.checked, enabled: remoteEditable },
+            { key: "afterUpload", type: "choice", label: qsTr("After uploading"),
+              value: afterChoice.currentValue || "keep", enabled: remoteEditable,
+              options: [{ value: "keep", label: qsTr("Keep the files on this computer") },
+                        { value: "delete", label: qsTr("Delete them from this computer") }] })
+        return {
+            summary: summary,
+            items: (transferState.items || []).slice(0, 500).map(item => ({
+                id: String(item.id),
+                title: item.name,
+                detail: item.state === "failed" && item.error ? item.error
+                        : item.kind === "download" ? qsTr("Download to %1").arg(localParent(item.local))
+                        : qsTr("Upload to %1").arg(parentPath(item.remote)),
+                status: stateText(item.state) + (item.speed ? " · " + item.speed : ""),
+                level: ({ failed: "bad", done: "good", paused: "warning", running: "info" })[item.state] || "muted",
+                progress: item.state === "done" ? 1 : item.size > 0 && (item.done > 0 || item.state === "running")
+                          ? Math.min(1, item.done / item.size) : undefined
+            })),
+            settings: settings,
+            actions: [
+                { key: "send", label: qsTr("Send files"), pick: "files", primary: true, enabled: canDropUpload,
+                  note: qsTr("Upload files from this computer to the upload folder") },
+                { key: "sendFolder", label: qsTr("Send a folder"), pick: "folder", enabled: canDropUpload,
+                  note: qsTr("Upload a folder from this computer, with everything in it") },
+                { key: "retry", label: qsTr("Resume or retry"), items: true, enabled: canQueue,
+                  note: qsTr("Resume the selected paused transfers and retry the failed ones") },
+                { key: "remove", label: qsTr("Remove"), items: true, danger: true, enabled: canQueue,
+                  confirm: qsTr("Remove the selected transfers? Unfinished ones are cancelled.") },
+                { key: "pauseAll", label: qsTr("Pause all"), enabled: canQueue && activeTransfers > 0 },
+                { key: "resumeAll", label: qsTr("Resume all"),
+                  enabled: canQueue && (transferCounts.paused || 0) + (transferCounts.failed || 0) > 0,
+                  note: qsTr("Resume paused transfers and retry failed ones") },
+                { key: "cancelAll", label: qsTr("Cancel all"), danger: true, enabled: canQueue && unfinishedTransfers > 0,
+                  confirm: qsTr("Cancel every unfinished transfer?") },
+                { key: "clear", label: qsTr("Clear finished"), enabled: canQueue && finishedTransfers > 0,
+                  confirm: qsTr("Remove the finished and cancelled transfers from the list?") }
+            ]
+        }
+    }
+    onRemoteDescriptionChanged: if (canRemote) host.setRemote(remoteDescription)
+    // Requests are read when MediaFlo's state changes, not from a binding on it: what a request changes in that state
+    // would otherwise be lost in the binding's own update.
+    Connections {
+        target: root.canRemote ? root.host : null
+        function onChanged() { root.handleRemote(root.host.state) }
+    }
+
+    // Which of the transfers with these remote ids are in these states.
+    function remoteIds(ids, states) {
+        return (transferState.items || []).filter(item => ids.indexOf(String(item.id)) >= 0 && states.includes(item.state))
+                                          .map(item => item.id)
+    }
+
+    // A remote request, done as the window's own controls do it, answered at once.
+    function handleRemote(state) {
+        const request = state.remoteRequest
+        if (!canRemote || !request || request.serial <= handledRemote)
+            return
+        handledRemote = request.serial
+        const answer = (ok, message) => host.remoteDone(request.serial, ok, message || "")
+        const busy = qsTr("Courier could not change the transfers. Try again in a moment.")
+        if (request.kind === "setting") {
+            if (!remoteEditable)
+                return answer(false, qsTr("Courier has unsaved changes on this computer. Save or discard them there first."))
+            if (request.key === "connection") {
+                const entry = connections.find(item => item.profileId === request.value)
+                if (!entry || actionRunning)
+                    return answer(false, qsTr("Courier cannot switch connections now."))
+                if (browsing)
+                    switchBrowseConnection(entry)
+                else if (entry.profileId !== connectionId)
+                    loadForm(entry)
+                return answer(true, "")
+            }
+            if (request.key === "folder")
+                folderField.text = request.value.trim()
+            else if (request.key === "simultaneous")
+                simultaneousChoice.currentIndex = Math.max(0, simultaneousChoice.indexOfValue(Number(request.value)))
+            else if (request.key === "overwrite")
+                overwriteSwitch.checked = request.value === true
+            else if (request.key === "afterUpload")
+                afterChoice.currentIndex = Math.max(0, afterChoice.indexOfValue(request.value))
+            if (!save()) {
+                const problem = notice
+                restoreConnection()
+                return answer(false, problem)
+            }
+            return answer(true, "")
+        }
+        if (request.key === "send" || request.key === "sendFolder") {
+            const folder = folderField.text.trim() || (browsing && listing ? listing.path : "")
+            if (!uploadPaths(request.paths, folderField.text.trim()))
+                return answer(false, actionRunning ? qsTr("Courier is busy. Try again when it has finished.")
+                                                    : notice || qsTr("Courier could not start the upload."))
+            const what = request.paths.length === 1 ? request.paths[0].split(/[\\/]/).filter(part => part !== "").pop()
+                                                     : qsTr("%1 items").arg(request.paths.length)
+            return answer(true, folder !== "" ? qsTr("Sending %1 to %2.").arg(what).arg(folder)
+                                              : qsTr("Sending %1 to the home folder.").arg(what))
+        }
+        if (request.key === "retry") {
+            const ids = remoteIds(request.items, ["paused", "failed"])
+            if (ids.length === 0)
+                return answer(false, qsTr("None of those transfers is paused or failed."))
+            return control("resume", ids) ? answer(true, "") : answer(false, busy)
+        }
+        if (request.key === "remove") {
+            const unfinished = remoteIds(request.items, ["queued", "running", "paused", "failed"])
+            const finished = remoteIds(request.items, ["done", "cancelled"])
+            if ((unfinished.length && !control("cancel", unfinished)) || (finished.length && !control("clear", finished)))
+                return answer(false, busy)
+            return answer(true, "")
+        }
+        const names = { pauseAll: "pause", resumeAll: "resume", cancelAll: "cancel", clear: "clear" }
+        if (names[request.key] !== undefined)
+            return control(names[request.key]) ? answer(true, "") : answer(false, busy)
+        answer(false, "")
+    }
+
     Timer {
         id: transferPoll
         interval: root.activeTransfers > 0 || root.showTransfers ? 700 : 4000
@@ -975,6 +1128,8 @@ Rectangle {
         else if (canQueue && layoutView.page === "transfers")
             openTransfers()
         handleMenu()
+        if (canRemote)
+            host.setRemote(remoteDescription)
         if (browsing && splitLocal)
             loadLocal()
         browseIfIdle()
