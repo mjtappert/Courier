@@ -14,7 +14,12 @@
 Courier is a [MediaFlo](https://github.com/mjtappert/MediaFlo) plugin that uploads the files MediaFlo applies to a
 server over **SFTP**: renamed videos, their subtitles, artwork, and NFO files, in the same folders MediaFlo gives them.
 
-It needs **MediaFlo 1.13.4 or later**, which includes the SFTP library Courier uses (paramiko).
+It needs **MediaFlo 1.14.5 or later**, which includes the SFTP library Courier uses (paramiko) and the shared
+plugin controls Courier is drawn with.
+
+Courier's buttons follow MediaFlo's **Button labels** setting (Settings → General → Appearance, MediaFlo 1.15.5 or
+later): icons with labels, icons only with each name in a tooltip, or adaptive, which drops the labels in a narrow
+window.
 
 ## Install
 
@@ -23,7 +28,9 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
 
 ## Set up
 
-1. Open **Courier** from MediaFlo's main window.
+1. Open **Courier** from MediaFlo's main window. With no server set up yet, it opens on its settings; once one is,
+   it opens on the server browser, or on **Transfers** if that was showing last. The gear at the top right opens
+   and closes the settings at any time.
 2. Enter the server address, port, user name, and the folder to upload into.
 3. Choose how to sign in:
    - **Password**: saved in the system keyring, never in MediaFlo's settings.
@@ -42,8 +49,8 @@ Automation; if you hide or remove that connection, choose another destination be
 passphrases are kept separately in the system keyring and removed when you remove their connection. Older MediaFlo
 versions support only the original single-connection setup.
 
-To look through a server, click **Browse** beside the folder, or click **Courier ▾** in MediaFlo's header and pick
-**Browse servers**, whatever **Move to** is set to. Courier opens the connection that is the upload target, or else the
+To look through a server, open Courier, click **Browse** beside the folder in its settings, or click **Courier ▾** in
+MediaFlo's header and pick **Browse servers**, whatever **Move to** is set to. Courier opens the connection that is the upload target, or else the
 one you browsed last. With more than one connection, pick another from the list at the top left of the browser. Click a
 folder to open it, use the path above the list to go back, and click **Upload here** to send uploads to the folder you
 are in.
