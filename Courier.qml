@@ -802,6 +802,10 @@ Rectangle {
 
     function showLocal() {
         growForSplit()
+        loadLocal()
+    }
+
+    function loadLocal() {
         if (!localListing)
             openLocal(layoutView.localPath || "")
     }
@@ -854,8 +858,9 @@ Rectangle {
     }
 
     onBrowsingChanged: {
+        // Coming back to the browser keeps the window's size; only turning the split on widens it.
         if (browsing && splitLocal)
-            showLocal()
+            loadLocal()
         browseIfIdle()
     }
     // Transfers that finished into a folder on screen refresh it: at once on this computer, and on the server when
@@ -970,6 +975,8 @@ Rectangle {
         else if (canQueue && layoutView.page === "transfers")
             openTransfers()
         handleMenu()
+        if (browsing && splitLocal)
+            loadLocal()
         browseIfIdle()
     }
 
@@ -1849,6 +1856,7 @@ Rectangle {
                     Hint {
                         text: qsTr("Downloads go to the folder Automation watches, so they are processed and uploaded again by themselves, or else to MediaFlo's default folder. Files from the upload folder keep their folders, so MediaFlo sees the same collection.")
                     }
+                }
 
                 Card {
                     visible: !!root.job.app && root.job.app.supported === true
@@ -1870,7 +1878,6 @@ Rectangle {
                         visible: text !== ""
                         color: root.warnColor
                     }
-                }
                 }
             }
         }
