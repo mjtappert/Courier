@@ -140,6 +140,14 @@ MediaFlo's status bar.
   file on this computer, or open its folder on the server. **Space** pauses or resumes the selected transfer, **Delete**
   cancels it, and **F5** refreshes the list.
 
+## Control from another computer
+
+With MediaFlo 1.17.0 or later, **Remote MediaFlo** on another of your computers shows Courier's transfers with their
+progress, and can send files or a folder from this computer, resume or retry, remove, pause, or cancel transfers,
+clear finished ones, and change the connection, upload folder, **Files at a time**, **Replace files already on the
+server**, and **After uploading**. Only connection names are shared, never server addresses, user names, passwords,
+or keys. Older MediaFlo versions are unaffected.
+
 ## How it uploads
 
 - Each file is sent as `name.part`, checked for size, then renamed, so the server never shows half a file.
