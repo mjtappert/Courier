@@ -18,7 +18,6 @@ Rectangle {
 
     readonly property var host: typeof transcoder === "undefined" ? null : transcoder // qmllint disable unqualified
     readonly property var hostTheme: typeof theme === "undefined" ? null : theme // qmllint disable unqualified
-    readonly property var hostIcons: typeof icons === "undefined" ? ({}) : icons // qmllint disable unqualified
     readonly property var job: host ? host.state : ({})
     readonly property var saved: job.pluginSettings || ({})
     readonly property bool multipleConnections: job.uploadTargets === true
@@ -81,9 +80,13 @@ Rectangle {
     property bool showAction: false
     property string notice: ""
 
-    // The server browser: what the last "browse" action listed, opened from the folder's Browse button or from
-    // "Browse servers" on Courier's button in MediaFlo.
-    property bool browsing: false
+    // Courier opens on the server browser, or on the transfers when they were showing last; the settings open from
+    // the gear, in place of either, and first while there is no server to browse.
+    property bool showSettings: false
+    // The transfers rather than the browser, while the settings are closed.
+    property bool transfersPage: false
+    // The server browser: what the last "browse" action listed.
+    readonly property bool browsing: !showSettings && !transfersPage
     property bool browseHidden: false
     property var listing: null
     // "This computer" beside the server while browsing, as in a two-pane file manager; open or not is remembered,
@@ -307,8 +310,8 @@ Rectangle {
     function browseTo(path) {
         if (!canBrowse || actionRunning)
             return
-        browsing = true
-        showTransfers = false
+        showSettings = false
+        transfersPage = false
         browseError = ""
         lastBrowsedId = connectionId
         const options = form()
@@ -371,7 +374,6 @@ Rectangle {
 
     function useFolder() {
         folderField.text = listing.path
-        browsing = false
         if (save())
             notice = qsTr("Uploads now go to %1.").arg(listing.path)
     }
@@ -432,7 +434,7 @@ Rectangle {
     }
 
     // The transfer queue: uploads and downloads Courier runs in the background, even with this window closed.
-    property bool showTransfers: false
+    readonly property bool showTransfers: transfersPage && !showSettings
     // Within the transfers view: the history of finished, failed and cancelled transfers, grouped by day.
     property bool showHistory: false
     property var transferState: ({ items: [], counts: {}, speed: "", signIn: "", finished: [], history: [], simultaneous: 1 })
@@ -450,10 +452,21 @@ Rectangle {
     readonly property bool downloadRunning: actionRunning && action.name === "download"
 
     function openTransfers() {
-        showTransfers = true
-        browsing = false
+        showSettings = false
+        transfersPage = true
         queryTransfers("status")
     }
+
+    // Browse or the transfers, whichever shows, is where Courier opens next time.
+    onTransfersPageChanged: if (!!host && canQueue && (layoutView.page === "transfers") !== transfersPage)
+        saveView({ page: transfersPage ? "transfers" : "browse" })
+
+    // The browser lists the server as it comes into view, unless it already has.
+    function browseIfIdle() {
+        if (browsing && !listing && canBrowse && !actionRunning && browseError === "")
+            browseTo("")
+    }
+
 
     function queryTransfers(name, extra) {
         if (!canQueue)
@@ -840,7 +853,11 @@ Rectangle {
         grownFrom = 0
     }
 
-    onBrowsingChanged: if (browsing && splitLocal) showLocal()
+    onBrowsingChanged: {
+        if (browsing && splitLocal)
+            showLocal()
+        browseIfIdle()
+    }
     // Transfers that finished into a folder on screen refresh it: at once on this computer, and on the server when
     // the queue is idle or every few seconds during a long batch, since a listing there is a round trip.
     onTransferHistoryChanged: refreshAfterTransfers()
@@ -948,7 +965,12 @@ Rectangle {
         restoreConnection()
         if (multipleConnections && job.uploadSelected)
             selectUploadConnection()
+        if (!supported || !canBrowse)
+            showSettings = true
+        else if (canQueue && layoutView.page === "transfers")
+            openTransfers()
         handleMenu()
+        browseIfIdle()
     }
 
     // MediaFlo's line icons, drawn in `ink`.
@@ -1026,17 +1048,6 @@ Rectangle {
         }
     }
 
-    component Glyph: Image {
-        property string iconName: ""
-        property color ink: root.textColor
-        readonly property string drawing: root.hostIcons[iconName] || ""
-        visible: drawing !== ""
-        width: 16
-        height: 16
-        sourceSize: Qt.size(width, height)
-        source: visible ? "data:image/svg+xml;utf8," + encodeURIComponent(drawing.replace("COLOR", String(ink))) : ""
-    }
-
     // A small rounded label with a coloured dot, as MediaFlo marks states.
     component StatePill: Rectangle {
         property string label: ""
@@ -1065,247 +1076,6 @@ Rectangle {
             color: root.textColor
             font.pixelSize: 11
             font.weight: Font.DemiBold
-        }
-    }
-
-    component Hint: Text {
-        Layout.fillWidth: true
-        color: root.mutedColor
-        font.pixelSize: 11
-        wrapMode: Text.WordWrap
-    }
-
-    // A Settings card: panel, rounded, with a title and a short description.
-    component Card: Rectangle {
-        id: card
-        property string title: ""
-        property string description: ""
-        default property alias content: body.data
-        Layout.fillWidth: true
-        implicitHeight: cardContent.implicitHeight + 30
-        radius: 14 * root.cornerScale
-        color: root.panelColor
-        border.color: root.borderColor
-        ColumnLayout {
-            id: cardContent
-            anchors { fill: parent; margins: 15 }
-            spacing: 11
-            Text {
-                Layout.fillWidth: true
-                text: card.title
-                color: root.textColor
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-            }
-            Text {
-                Layout.fillWidth: true
-                visible: card.description !== ""
-                text: card.description
-                color: root.mutedColor
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-            ColumnLayout {
-                id: body
-                Layout.fillWidth: true
-                spacing: 12
-            }
-        }
-    }
-
-    // A muted label over its control, as in Settings.
-    component Labeled: ColumnLayout {
-        property string label: ""
-        Layout.fillWidth: true
-        spacing: 5
-        Text {
-            text: parent.label
-            color: root.mutedColor
-            font.pixelSize: 12
-        }
-    }
-
-    component FormTextField: TextField {
-        id: field
-        Layout.fillWidth: true
-        implicitHeight: 36
-        leftPadding: 10
-        rightPadding: 10
-        font.pixelSize: 13
-        verticalAlignment: TextInput.AlignVCenter
-        color: root.textColor
-        placeholderTextColor: root.mutedColor
-        selectionColor: root.accentColor
-        selectedTextColor: root.accentTextColor
-        opacity: enabled ? 1 : 0.48
-        selectByMouse: true
-        onTextEdited: root.dirty = true
-        Accessible.role: Accessible.EditableText
-        background: Rectangle {
-            radius: 8 * root.cornerScale
-            color: root.windowColor
-            border.width: field.activeFocus ? 1 : 0
-            border.color: root.accentColor
-        }
-    }
-
-    component ActionButton: Button {
-        id: button
-        property bool primary: false
-        property bool danger: false
-        property string iconName: ""
-        property string tip: ""
-        readonly property color ink: primary ? root.accentTextColor : danger ? root.badColor : root.textColor
-        padding: 8
-        leftPadding: 14
-        rightPadding: 14
-        implicitHeight: 34
-        opacity: enabled ? 1 : 0.48
-        Accessible.name: text
-        ToolTip.visible: hovered && tip !== ""
-        ToolTip.text: tip
-        ToolTip.delay: 500
-        contentItem: Item {
-            implicitWidth: caption.implicitWidth + (glyph.visible ? 22 : 0)
-            implicitHeight: caption.implicitHeight
-            Row {
-                anchors.centerIn: parent
-                spacing: 6
-                Glyph {
-                    id: glyph
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: button.iconName
-                    ink: button.ink
-                }
-                Text {
-                    id: caption
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: button.text
-                    color: button.ink
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                }
-            }
-        }
-        background: Rectangle {
-            radius: 8 * root.cornerScale
-            color: button.primary ? (button.down ? Qt.darker(root.accentColor, 1.15) : button.hovered ? Qt.lighter(root.accentColor, 1.1) : root.accentColor)
-                   : button.down || button.hovered ? root.raisedColor : "transparent"
-            border.width: button.primary && !button.activeFocus ? 0 : 1
-            border.color: button.activeFocus ? (button.primary ? root.textColor : root.accentColor) : root.borderColor
-        }
-    }
-
-    component FormSelect: ComboBox {
-        id: select
-        Layout.preferredWidth: 300
-        Layout.maximumWidth: 360
-        textRole: "text"
-        valueRole: "value"
-        font.pixelSize: 12
-        implicitHeight: 36
-        leftPadding: 10
-        rightPadding: 28
-        opacity: enabled ? 1 : 0.48
-        property bool setting: true
-        onActivated: if (setting) root.dirty = true
-        contentItem: Text {
-            text: select.displayText
-            color: root.textColor
-            font.pixelSize: select.font.pixelSize
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-        indicator: Text {
-            x: select.width - width - 10
-            y: (select.height - height) / 2
-            text: select.popup.visible ? "\u2303" : "\u2304"
-            color: root.mutedColor
-            font.pixelSize: 12
-        }
-        background: Rectangle {
-            color: root.windowColor
-            radius: 8 * root.cornerScale
-            border.width: select.visualFocus || select.popup.visible ? 1 : 0
-            border.color: root.accentColor
-        }
-        delegate: ItemDelegate {
-            id: option
-            required property int index
-            required property var modelData
-            width: ListView.view ? ListView.view.width : select.width
-            height: 32
-            leftPadding: 8
-            rightPadding: 8
-            highlighted: select.highlightedIndex === index
-            contentItem: Text {
-                text: typeof option.modelData === "object" && option.modelData !== null
-                      ? (option.modelData[select.textRole] ?? "") : String(option.modelData)
-                color: root.textColor
-                font.pixelSize: select.font.pixelSize
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-            background: Rectangle {
-                radius: 6 * root.cornerScale
-                color: select.currentIndex === option.index || option.highlighted ? root.selectedColor
-                       : option.hovered ? root.panelColor : "transparent"
-            }
-        }
-        popup: Popup {
-            y: select.height + 2
-            width: select.width
-            implicitHeight: select.count * 32 + 8
-            padding: 4
-            background: Rectangle {
-                radius: 8 * root.cornerScale
-                color: root.raisedColor
-                border.color: root.borderColor
-            }
-            contentItem: ListView {
-                clip: true
-                interactive: false
-                model: select.popup.visible ? select.delegateModel : null
-                currentIndex: select.highlightedIndex
-            }
-        }
-    }
-
-    component FormSwitch: Switch {
-        id: toggle
-        implicitHeight: 26
-        padding: 0
-        spacing: 9
-        opacity: enabled ? 1 : 0.48
-        // Off for switches that change the view rather than a setting.
-        property bool setting: true
-        onToggled: if (setting) root.dirty = true
-        indicator: Rectangle {
-            width: 38
-            height: 22
-            y: (toggle.height - height) / 2
-            radius: root.cornerScale > 0 ? 11 : 2
-            color: toggle.checked ? root.accentColor : root.borderColor
-            border.width: toggle.visualFocus ? 1 : 0
-            border.color: root.textColor
-            Behavior on color { ColorAnimation { duration: 140 } }
-            Rectangle {
-                width: 18
-                height: 18
-                x: toggle.checked ? parent.width - width - 2 : 2
-                y: 2
-                radius: root.cornerScale > 0 ? 9 : 2
-                color: "white"
-                Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-            }
-        }
-        contentItem: Text {
-            leftPadding: toggle.indicator.width + toggle.spacing
-            text: toggle.text
-            color: root.textColor
-            font.pixelSize: 12
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.WordWrap
         }
     }
 
@@ -1456,7 +1226,17 @@ Rectangle {
                 iconName: "import"
                 primary: root.showTransfers
                 tip: root.transferState.speed !== "" ? root.transferState.speed : ""
-                onClicked: root.showTransfers ? root.showTransfers = false : root.openTransfers()
+                onClicked: root.showTransfers ? root.transfersPage = false : root.openTransfers()
+            }
+
+            ActionButton {
+                objectName: "courierSettings"
+                iconName: "settings"
+                primary: root.showSettings
+                tip: root.showSettings ? (root.transfersPage ? qsTr("Back to the transfers") : qsTr("Back to the server"))
+                                       : qsTr("Settings")
+                Accessible.name: tip
+                onClicked: root.showSettings = !root.showSettings
             }
 
             ActionButton {
@@ -1649,11 +1429,7 @@ Rectangle {
         }
         Shortcut {
             sequence: "Ctrl+,"
-            enabled: root.browsing || root.showTransfers
-            onActivated: {
-                root.browsing = false
-                root.showTransfers = false
-            }
+            onActivated: root.showSettings = !root.showSettings
         }
 
         Flickable {
@@ -1664,7 +1440,7 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             contentWidth: width
             contentHeight: cards.implicitHeight + 18
-            visible: !root.browsing && !root.showTransfers
+            visible: root.showSettings
             enabled: root.supported
             ScrollBar.vertical: MediaScrollBar {}
             FastWheel { flickable: view }
@@ -1720,7 +1496,6 @@ Rectangle {
                     description: qsTr("Save named SFTP connections and choose which ones appear in MediaFlo’s Move To menu.")
                     FormSelect {
                         id: connectionPicker
-                        setting: false
                         Layout.fillWidth: true
                         model: root.connections
                         textRole: "profileName"
@@ -1759,11 +1534,13 @@ Rectangle {
                             id: connectionName
                             Accessible.name: qsTr("Connection name")
                             maximumLength: 60
+                            onTextEdited: root.dirty = true
                         }
                     }
                     FormSwitch {
                         id: showInMoveTo
                         text: qsTr("Show in MediaFlo’s Move To menu")
+                        onToggled: root.dirty = true
                     }
                     Popup {
                         id: removeDialog
@@ -1847,6 +1624,7 @@ Rectangle {
                                     objectName: "hostField"
                                     placeholderText: qsTr("nas.local or 192.168.1.20")
                                     Accessible.name: qsTr("Server address")
+                                    onTextEdited: root.dirty = true
                                 }
                             }
                             Labeled {
@@ -1857,6 +1635,7 @@ Rectangle {
                                     id: portField
                                     validator: IntValidator { bottom: 1; top: 65535 }
                                     Accessible.name: qsTr("Port")
+                                    onTextEdited: root.dirty = true
                                 }
                             }
                         }
@@ -1869,6 +1648,7 @@ Rectangle {
                                     id: folderField
                                     placeholderText: qsTr("/srv/media — leave empty for the home folder")
                                     Accessible.name: qsTr("Folder on the server")
+                                    onTextEdited: root.dirty = true
                                 }
                                 ActionButton {
                                     objectName: "browseButton"
@@ -1897,6 +1677,7 @@ Rectangle {
                             FormTextField {
                                 id: userField
                                 Accessible.name: qsTr("User name")
+                                onTextEdited: root.dirty = true
                             }
                         }
                         Labeled {
@@ -1910,6 +1691,7 @@ Rectangle {
                                     { text: qsTr("Keys in ssh-agent"), value: "agent" },
                                     { text: qsTr("Password and one-time code"), value: "interactive" }
                                 ]
+                                onActivated: root.dirty = true
                             }
                         }
                     }
@@ -1922,6 +1704,7 @@ Rectangle {
                             echoMode: TextInput.Password
                             placeholderText: root.passwordSaved ? qsTr("Type to replace the saved password") : ""
                             Accessible.name: qsTr("Password")
+                            onTextEdited: root.dirty = true
                         }
                         SavedSecret {
                             shown: root.passwordSaved
@@ -1943,6 +1726,7 @@ Rectangle {
                                     id: keyField
                                     placeholderText: "~/.ssh/id_ed25519"
                                     Accessible.name: qsTr("Key file")
+                                    onTextEdited: root.dirty = true
                                 }
                                 ActionButton {
                                     text: qsTr("Browse")
@@ -1964,6 +1748,7 @@ Rectangle {
                                 echoMode: TextInput.Password
                                 placeholderText: root.passphraseSaved ? qsTr("Type to replace the saved passphrase") : qsTr("None, or ask each time")
                                 Accessible.name: qsTr("Key passphrase")
+                                onTextEdited: root.dirty = true
                             }
                             SavedSecret {
                                 shown: root.passphraseSaved
@@ -1989,6 +1774,7 @@ Rectangle {
                         id: overwriteSwitch
                         Layout.fillWidth: true
                         text: qsTr("Replace files already on the server")
+                        onToggled: root.dirty = true
                     }
                     FormSwitch {
                         objectName: "acceptFiles"
@@ -1997,6 +1783,7 @@ Rectangle {
                         text: qsTr("Upload files other plugins send")
                         checked: root.acceptsFiles
                         onToggled: {
+                            root.dirty = true
                             // Plugins are kept apart until the user allows it in MediaFlo's own question.
                             if (!checked || root.job.pluginsIsolated !== true || typeof root.host.askToConnectPlugins !== "function"
                                     || root.host.askToConnectPlugins())
@@ -2013,6 +1800,7 @@ Rectangle {
                                 { text: qsTr("Keep the files on this computer"), value: "keep" },
                                 { text: qsTr("Delete them from this computer"), value: "delete" }
                             ]
+                            onActivated: root.dirty = true
                         }
                     }
                     Hint {
@@ -2036,6 +1824,7 @@ Rectangle {
                                 { text: qsTr("4 at a time"), value: 4 },
                                 { text: qsTr("5 at a time"), value: 5 }
                             ]
+                            onActivated: root.dirty = true
                         }
                     }
                     FormSwitch {
@@ -2043,16 +1832,19 @@ Rectangle {
                         objectName: "overwriteDownloads"
                         Layout.fillWidth: true
                         text: qsTr("Replace files already on this computer when downloading")
+                        onToggled: root.dirty = true
                     }
                     FormSwitch {
                         id: replaceSwitch
                         Layout.fillWidth: true
                         text: qsTr("When a downloaded file is uploaded again, replace the original on the server")
+                        onToggled: root.dirty = true
                     }
                     FormSwitch {
                         id: removeDownloadedSwitch
                         Layout.fillWidth: true
                         text: qsTr("Then delete the copy on this computer")
+                        onToggled: root.dirty = true
                     }
                     Hint {
                         text: qsTr("Downloads go to the folder Automation watches, so they are processed and uploaded again by themselves, or else to MediaFlo's default folder. Files from the upload folder keep their folders, so MediaFlo sees the same collection.")
@@ -2064,7 +1856,6 @@ Rectangle {
                     description: qsTr("Add Courier to your app launcher to open it on its own, without the MediaFlo window. MediaFlo waits in the system tray meanwhile.")
                     FormSwitch {
                         id: appSwitch
-                        setting: false
                         Layout.fillWidth: true
                         text: qsTr("Courier in the app launcher")
                         checked: !!root.job.app && root.job.app.added === true
@@ -2084,7 +1875,7 @@ Rectangle {
             }
         }
 
-        // The server browser, in place of the settings while open.
+        // The server browser, where Courier opens.
         ColumnLayout {
             objectName: "courierBrowser"
             visible: root.browsing && !root.showTransfers
@@ -2100,7 +1891,6 @@ Rectangle {
                 FormSelect {
                     objectName: "browseConnection"
                     visible: root.multipleConnections && root.connections.length > 1
-                    setting: false
                     Layout.preferredWidth: 180
                     model: root.connections
                     textRole: "profileName"
@@ -2191,7 +1981,6 @@ Rectangle {
                     onClicked: root.setSplitLocal(!root.splitLocal)
                 }
                 FormSwitch {
-                    setting: false
                     text: qsTr("Hidden items")
                     checked: root.browseHidden
                     enabled: !root.actionRunning
@@ -2429,11 +2218,12 @@ Rectangle {
                     ZeroState {
                         id: folderEmpty
                         objectName: "courierFolderEmpty"
-                        visible: !root.browseRunning && (root.browseError !== "" || (!!root.listing && root.entries.length === 0))
-                        iconName: root.browseError !== "" ? "warning" : "folder"
-                        title: root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
-                        titleColor: root.browseError !== "" ? root.badColor : root.textColor
-                        hint: root.browseError !== "" ? root.browseError : root.canDropUpload ? qsTr("Drop files here to upload them to this folder.") : ""
+                        visible: !root.browseRunning && (!root.canBrowse || root.browseError !== "" || (!!root.listing && root.entries.length === 0))
+                        iconName: !root.canBrowse ? "settings" : root.browseError !== "" ? "warning" : "folder"
+                        title: !root.canBrowse ? qsTr("No server yet") : root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
+                        titleColor: root.browseError !== "" && root.canBrowse ? root.badColor : root.textColor
+                        hint: !root.canBrowse ? qsTr("Add your server and user name in Settings, then save.")
+                              : root.browseError !== "" ? root.browseError : root.canDropUpload ? qsTr("Drop files here to upload them to this folder.") : ""
                     }
                 }
                 // This computer: upload what is picked here to the server folder, or download what is picked there here.
@@ -2708,7 +2498,7 @@ Rectangle {
             }
         }
 
-        // The transfer queue, in place of the settings while open.
+        // The transfer queue, in place of the browser while open.
         ColumnLayout {
             objectName: "courierTransfers"
             visible: root.showTransfers
@@ -3126,15 +2916,6 @@ Rectangle {
                     onClicked: root.control("clear")
                 }
                 ActionButton {
-                    visible: root.browsing || root.showTransfers
-                    text: qsTr("Back to settings")
-                    primary: root.showTransfers
-                    onClicked: {
-                        root.browsing = false
-                        root.showTransfers = false
-                    }
-                }
-                ActionButton {
                     objectName: "useFolderButton"
                     visible: root.browsing && !root.showTransfers
                     text: qsTr("Upload here")
@@ -3145,7 +2926,7 @@ Rectangle {
                     onClicked: root.useFolder()
                 }
                 ActionButton {
-                    visible: !root.browsing && !root.showTransfers
+                    visible: root.showSettings
                     text: root.actionRunning ? qsTr("Cancel") : qsTr("Forget server key")
                     danger: !root.actionRunning
                     iconName: root.actionRunning ? "" : "trash"
@@ -3154,14 +2935,14 @@ Rectangle {
                     onClicked: root.actionRunning ? root.host.cancelUploadAction() : root.runAction("forget", "")
                 }
                 ActionButton {
-                    visible: !root.browsing && !root.showTransfers
+                    visible: root.showSettings
                     text: qsTr("Test connection")
                     iconName: "bolt"
                     enabled: root.supported && !root.actionRunning
                     onClicked: root.runAction("test", qsTr("Testing the connection to %1").arg(hostField.text.trim()))
                 }
                 ActionButton {
-                    visible: !root.browsing && !root.showTransfers
+                    visible: root.showSettings
                     text: qsTr("Save")
                     primary: true
                     enabled: root.supported && !root.actionRunning
