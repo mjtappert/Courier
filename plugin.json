@@ -4,7 +4,7 @@
   "name": "Courier",
   "icon": "server",
   "logo": "logo.svg",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "mediaflo": "1.14.5",
   "entry": "Courier.qml",
   "upload": "courier.py",

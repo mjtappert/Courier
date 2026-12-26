@@ -154,6 +154,39 @@ class RemoteTests(unittest.TestCase):
         name, options = sent[0]
         self.assertEqual((name, options["uploadPaths"], options["uploadFolder"]), ("upload", [str(video)], "/srv/media"))
 
+    def test_the_upload_folder_is_browsed_on_the_server_without_changing_the_window(self):
+        import json
+        if not self.dialog.state.get("remoteFolders"):
+            self.skipTest("This MediaFlo can't browse a plugin's folders from another computer.")
+        folder = next(setting for setting in self.panel()["settings"] if setting["key"] == "folder")
+        self.assertEqual((folder["type"], folder["browse"], folder["listing"]), ("folder", True, None))
+        page = self.evaluate("root.transfersPage")
+        sent = []
+        with patch.object(TranscoderDialog, "runUploadAction", lambda _self, name, options: sent.append((name, dict(options))) or True):
+            self.assertEqual(self.dialog.remote_request({"browse": "folder", "path": ""}), (True, ""))
+        if not sent:
+            self.skipTest("runUploadAction can't be replaced in this PySide.")
+        name, options = sent[0]
+        self.assertEqual((name, options["browsePath"]), ("browse", "/srv/media"))
+        listing = next(setting for setting in self.panel()["settings"] if setting["key"] == "folder")["listing"]
+        self.assertTrue(listing["loading"])
+
+        answer = {"path": "/srv/media", "root": "/srv/media", "home": "/home/media", "more": 0,
+                  "entries": [{"name": "Movies", "folder": True}, {"name": "TV", "folder": True}, {"name": "a.mkv", "folder": False}]}
+        self.dialog.set_state(uploadAction={"name": "browse", "running": True, "ok": True, "text": ""})
+        self.dialog.set_state(uploadAction={"name": "browse", "running": False, "ok": True, "text": json.dumps(answer)})
+        listing = next(setting for setting in self.panel()["settings"] if setting["key"] == "folder")["listing"]
+        self.assertEqual((listing["path"], listing["parent"], listing["loading"]), ("/srv/media", "/srv", False))
+        self.assertEqual([entry["path"] for entry in listing["folders"]], ["/srv/media/Movies", "/srv/media/TV"])
+        # The window here keeps what it showed.
+        self.assertIsNone(self.evaluate("root.listing"))
+        self.assertEqual(self.evaluate("root.transfersPage"), page)
+
+        self.assertTrue(self.dialog.remote_request({"setting": "folder", "value": "/srv/media/TV"})[0])
+        folder = next(setting for setting in self.panel()["settings"] if setting["key"] == "folder")
+        self.assertEqual((folder["value"], folder["listing"]), ("/srv/media/TV", None))
+        self.assertEqual(self.dialog.state["pluginSettings"]["profiles"][0]["folder"], "/srv/media/TV")
+
     def test_no_qml_warnings(self):
         QTest.qWait(50)
         self.dialog.remote_request({"setting": "folder", "value": "/srv/films"})

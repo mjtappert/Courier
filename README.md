@@ -142,11 +142,13 @@ MediaFlo's status bar.
 
 ## Control from another computer
 
-With MediaFlo 1.17.0 or later, **Remote MediaFlo** on another of your computers shows Courier's transfers with their
-progress, and can send files or a folder from this computer, resume or retry, remove, pause, or cancel transfers,
-clear finished ones, and change the connection, upload folder, **Files at a time**, **Replace files already on the
-server**, and **After uploading**. Only connection names are shared, never server addresses, user names, passwords,
-or keys. Older MediaFlo versions are unaffected.
+With MediaFlo 1.17.0 or later, **MediaFlo Remote** on another of your computers, or on your phone or tablet, shows
+Courier's transfers with their progress, and can send files or a folder from this computer, resume or retry, remove,
+pause, or cancel transfers, clear finished ones, and change the connection, upload folder, **Files at a time**,
+**Replace files already on the server**, and **After uploading**. With MediaFlo 1.17.5 or later, **Browse…** beside
+the upload folder lists the server's folders to choose it from, without changing what Courier's window here shows.
+Only connection names and the server's folder names are shared, never server addresses, user names, passwords, or
+keys. Older MediaFlo versions are unaffected.
 
 ## How it uploads
 
