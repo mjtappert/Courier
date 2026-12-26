@@ -1293,6 +1293,8 @@ Rectangle {
                 Accessible.name: qsTr("Courier logo")
             }
             ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: 1
                 RowLayout {
                     spacing: 8
@@ -1329,6 +1331,9 @@ Rectangle {
                 }
                 Text {
                     objectName: "courierTagline"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    elide: Text.ElideRight
                     text: qsTr("Sorted here. Delivered there.")
                     color: root.mutedColor
                     font.pixelSize: 12
@@ -1337,7 +1342,7 @@ Rectangle {
             Item { Layout.fillWidth: true }
             Rectangle {
                 objectName: "courierTarget"
-                visible: root.wide
+                visible: root.width >= 700
                 // Shrinks (eliding the target) rather than pushing the window's content past its right edge.
                 Layout.fillWidth: true
                 Layout.minimumWidth: 140
