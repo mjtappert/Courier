@@ -107,6 +107,12 @@ Rectangle {
     // The connection browsed last, which "Browse servers" reopens when Move to isn't one of Courier's.
     property string lastBrowsedId: ""
     property string browseError: ""
+    // Browsing the server from another computer (MediaFlo 1.17.5 and later), for the upload folder: its own listing,
+    // so the window here keeps showing what it showed.
+    property bool remoteBrowsing: false
+    property bool remoteBrowsePending: false
+    property var remoteListing: null
+    property string remoteBrowseError: ""
     property int handledRequest: 0
     readonly property bool browseRunning: actionRunning && action.name === "browse"
     // What the picked files and folders add up to, shown for confirmation before they are queued; null otherwise.
@@ -320,7 +326,51 @@ Rectangle {
         host.runUploadAction("browse", options)
     }
 
+    function remoteBrowse(path) {
+        if (!canBrowse || actionRunning)
+            return false
+        remoteBrowsing = true
+        remoteBrowsePending = true
+        remoteBrowseError = ""
+        const options = form()
+        options.browsePath = path
+        options.browseHidden = false
+        return host.runUploadAction("browse", options) !== false
+    }
+
+    function remoteBrowsed() {
+        remoteBrowsePending = false
+        if (!action.ok) {
+            remoteBrowseError = action.text
+            return
+        }
+        try {
+            remoteListing = JSON.parse(action.text)
+        } catch (error) {
+            remoteBrowseError = qsTr("The server's answer could not be read.")
+        }
+    }
+
+    // What the other computer sees while it browses: the folders in the folder last listed for it.
+    readonly property var remoteFolderListing: {
+        if (!remoteBrowsing)
+            return null
+        const shown = remoteListing
+        const path = shown ? shown.path : ""
+        return {
+            path: path,
+            parent: !shown || path === "/" ? "" : parentPath(path),
+            folders: shown ? shown.entries.filter(entry => entry.folder)
+                .map(entry => ({ name: entry.name, path: path === "/" ? "/" + entry.name : path + "/" + entry.name })) : [],
+            more: !!shown && shown.more > 0,
+            loading: remoteBrowsePending,
+            problem: remoteBrowseError
+        }
+    }
+
     function browsed() {
+        if (remoteBrowsePending)
+            return remoteBrowsed()
         if (!action.ok) {
             browseError = action.text
             return
@@ -410,6 +460,11 @@ Rectangle {
             return false
         }
         return true
+    }
+
+    onConnectionIdChanged: {
+        remoteListing = null
+        remoteBrowsing = false
     }
 
     function switchBrowseConnection(entry) {
@@ -983,8 +1038,12 @@ Rectangle {
                             options: connections.map((entry, index) => ({ value: entry.profileId,
                                 label: entry.profileName || qsTr("Connection %1").arg(index + 1) })) })
         settings.push(
-            { key: "folder", type: "text", label: qsTr("Upload folder"), value: folderField.text,
-              placeholder: qsTr("The home folder"), enabled: remoteEditable },
+            job.remoteFolders === true
+                ? { key: "folder", type: "folder", label: qsTr("Upload folder"), value: folderField.text,
+                    placeholder: qsTr("The home folder"), enabled: remoteEditable, browse: canBrowse,
+                    listing: remoteFolderListing }
+                : { key: "folder", type: "text", label: qsTr("Upload folder"), value: folderField.text,
+                    placeholder: qsTr("The home folder"), enabled: remoteEditable },
             { key: "simultaneous", type: "choice", label: qsTr("Files at a time"),
               value: String(simultaneousChoice.currentValue || 1), enabled: remoteEditable,
               options: [1, 2, 3, 4, 5].map(count => ({ value: String(count),
@@ -1051,7 +1110,16 @@ Rectangle {
         handledRemote = request.serial
         const answer = (ok, message) => host.remoteDone(request.serial, ok, message || "")
         const busy = qsTr("Courier could not change the transfers. Try again in a moment.")
+        if (request.kind === "browse") {
+            if (request.key !== "folder" || !canBrowse)
+                return answer(false, qsTr("Set up Courier's server on this computer first."))
+            if (!remoteBrowse(request.value || folderField.text.trim()))
+                return answer(false, qsTr("Courier is busy. Try again when it has finished."))
+            return answer(true, "")
+        }
         if (request.kind === "setting") {
+            if (request.key === "folder")
+                remoteBrowsing = false
             if (!remoteEditable)
                 return answer(false, qsTr("Courier has unsaved changes on this computer. Save or discard them there first."))
             if (request.key === "connection") {
