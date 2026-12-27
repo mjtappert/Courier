@@ -1,0 +1,836 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Existing connection"
+msgstr "Connexion existante"
+
+msgid "Server"
+msgstr "Serveur"
+
+msgid "Small"
+msgstr "Petite"
+
+msgid "Standard"
+msgstr "Standard"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Maximize"
+msgstr "Agrandir"
+
+msgid "Full screen"
+msgstr "Plein écran"
+
+msgid "Not set up yet"
+msgstr "Pas encore configuré"
+
+msgid "Could not remove the secret from the system keyring."
+msgstr "Impossible de retirer le secret du trousseau du système."
+
+msgid "Could not check the transfer queue. Try again before removing the connection."
+msgstr "Impossible de vérifier la file des transferts. Réessayez avant de supprimer la connexion."
+
+msgid "Finish or cancel this connection's transfers before removing it."
+msgstr "Terminez ou annulez les transferts de cette connexion avant de la supprimer."
+
+msgid "Could not remove the connection."
+msgstr "Impossible de supprimer la connexion."
+
+msgid "Connection removed."
+msgstr "Connexion supprimée."
+
+msgid "Enter a connection name, server address, and user name."
+msgstr "Saisissez un nom de connexion, l’adresse du serveur et un nom d’utilisateur."
+
+msgid "Could not save the password in the system keyring."
+msgstr "Impossible d’enregistrer le mot de passe dans le trousseau du système."
+
+msgid "Could not save the passphrase in the system keyring."
+msgstr "Impossible d’enregistrer la phrase de passe dans le trousseau du système."
+
+msgid "Could not save the connection."
+msgstr "Impossible d’enregistrer la connexion."
+
+msgid "Saved."
+msgstr "Enregistré."
+
+msgid "The server's answer could not be read."
+msgstr "La réponse du serveur n’a pas pu être lue."
+
+msgid "Uploads now go to %1."
+msgstr "Les envois vont maintenant vers %1."
+
+msgid "Save or discard your edits before browsing another connection."
+msgstr "Enregistrez ou abandonnez vos modifications avant de parcourir une autre connexion."
+
+msgid "Enter a server and user name, then save, to browse the server."
+msgstr "Saisissez un serveur et un nom d’utilisateur, puis enregistrez, pour parcourir le serveur."
+
+msgid "Uploaded 1 file"
+msgstr "1 fichier envoyé"
+
+msgid "Uploaded %1 files"
+msgstr "%1 fichiers envoyés"
+
+msgid "Downloaded 1 file"
+msgstr "1 fichier téléchargé"
+
+msgid "Downloaded %1 files"
+msgstr "%1 fichiers téléchargés"
+
+msgid "%1 failed"
+msgstr "%1 en échec"
+
+msgid "Choose MediaFlo's default folder first: downloads go there to be processed."
+msgstr "Choisissez d’abord le dossier par défaut de MediaFlo : les téléchargements y vont pour être traités."
+
+msgid "Downloading 1 file to %1."
+msgstr "Téléchargement d’1 fichier vers %1."
+
+msgid "Downloading %1 files to %2."
+msgstr "Téléchargement de %1 fichiers vers %2."
+
+msgid "Download to"
+msgstr "Télécharger dans"
+
+msgid "%1 sent a file to upload."
+msgstr "%1 a envoyé un fichier à téléverser."
+
+msgid "%1 sent %2 files to upload."
+msgstr "%1 a envoyé %2 fichiers à téléverser."
+
+msgid "A plugin"
+msgstr "Un plugin"
+
+#, qt-format
+msgid "%n items"
+msgid_plural "%n items"
+msgstr[0] "%n élément"
+msgstr[1] "%n éléments"
+
+msgid "Upload %1 to %2"
+msgstr "Envoyer %1 vers %2"
+
+msgid "Download %1 to %2"
+msgstr "Télécharger %1 dans %2"
+
+msgid "The files on this computer could not be read."
+msgstr "Les fichiers de cet ordinateur n’ont pas pu être lus."
+
+msgid "Uploading 1 file to %1."
+msgstr "Envoi d’1 fichier vers %1."
+
+msgid "Uploading %1 files to %2."
+msgstr "Envoi de %1 fichiers vers %2."
+
+msgid "1 item was left out."
+msgstr "1 élément a été écarté."
+
+msgid "%1 items were left out."
+msgstr "%1 éléments ont été écartés."
+
+msgid "%1 of %2"
+msgstr "%1 sur %2"
+
+msgid "Waiting"
+msgstr "En attente"
+
+msgid "Sending"
+msgstr "Envoi"
+
+msgid "Paused"
+msgstr "En pause"
+
+msgid "Failed"
+msgstr "Échec"
+
+msgid "Done"
+msgstr "Terminé"
+
+msgid "Cancelled"
+msgstr "Annulé"
+
+msgid "Sending %1"
+msgstr "Envoi de %1"
+
+msgid "%1 waiting"
+msgstr "%1 en attente"
+
+msgid "%1 paused"
+msgstr "%1 en pause"
+
+msgid "Waiting to sign in on this computer"
+msgstr "En attente de connexion sur cet ordinateur"
+
+msgid "No transfers"
+msgstr "Aucun transfert"
+
+msgid "Connection"
+msgstr "Connexion"
+
+msgid "The server that files sent from here go to"
+msgstr "Le serveur où vont les fichiers envoyés d’ici"
+
+msgid "Connection %1"
+msgstr "Connexion %1"
+
+msgid "Upload folder"
+msgstr "Dossier d’envoi"
+
+msgid "The home folder"
+msgstr "Le dossier personnel"
+
+msgid "Files at a time"
+msgstr "Fichiers à la fois"
+
+msgid "One at a time"
+msgstr "Un à la fois"
+
+msgid "%1 at a time"
+msgstr "%1 à la fois"
+
+msgid "Replace files already on the server"
+msgstr "Remplacer les fichiers déjà sur le serveur"
+
+msgid "After uploading"
+msgstr "Après l’envoi"
+
+msgid "Keep the files on this computer"
+msgstr "Garder les fichiers sur cet ordinateur"
+
+msgid "Delete them from this computer"
+msgstr "Les supprimer de cet ordinateur"
+
+msgid "Download to %1"
+msgstr "Télécharger dans %1"
+
+msgid "Upload to %1"
+msgstr "Envoyer vers %1"
+
+msgid "Send files"
+msgstr "Envoyer des fichiers"
+
+msgid "Upload files from this computer to the upload folder"
+msgstr "Envoyer des fichiers de cet ordinateur vers le dossier d’envoi"
+
+msgid "Send a folder"
+msgstr "Envoyer un dossier"
+
+msgid "Upload a folder from this computer, with everything in it"
+msgstr "Envoyer un dossier de cet ordinateur, avec tout son contenu"
+
+msgid "Resume or retry"
+msgstr "Reprendre ou réessayer"
+
+msgid "Resume the selected paused transfers and retry the failed ones"
+msgstr "Reprendre les transferts choisis en pause et réessayer ceux en échec"
+
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "Remove the selected transfers? Unfinished ones are cancelled."
+msgstr "Retirer les transferts choisis ? Ceux qui ne sont pas finis sont annulés."
+
+msgid "Pause all"
+msgstr "Tout mettre en pause"
+
+msgid "Resume all"
+msgstr "Tout reprendre"
+
+msgid "Resume paused transfers and retry failed ones"
+msgstr "Reprendre les transferts en pause et réessayer ceux en échec"
+
+msgid "Cancel all"
+msgstr "Tout annuler"
+
+msgid "Cancel every unfinished transfer?"
+msgstr "Annuler tous les transferts non terminés ?"
+
+msgid "Clear finished"
+msgstr "Retirer les terminés"
+
+msgid "Remove the finished and cancelled transfers from the list?"
+msgstr "Retirer de la liste les transferts terminés et annulés ?"
+
+msgid "Courier could not change the transfers. Try again in a moment."
+msgstr "Courier n’a pas pu modifier les transferts. Réessayez dans un instant."
+
+msgid "Set up Courier's server on this computer first."
+msgstr "Configurez d’abord le serveur de Courier sur cet ordinateur."
+
+msgid "Courier is busy. Try again when it has finished."
+msgstr "Courier est occupé. Réessayez quand il aura fini."
+
+msgid "Courier has unsaved changes on this computer. Save or discard them there first."
+msgstr "Courier a des modifications non enregistrées sur cet ordinateur. Enregistrez-les ou abandonnez-les d’abord là-bas."
+
+msgid "Courier cannot switch connections now."
+msgstr "Courier ne peut pas changer de connexion maintenant."
+
+msgid "Courier could not start the upload."
+msgstr "Courier n’a pas pu commencer l’envoi."
+
+msgid "%1 items"
+msgstr "%1 éléments"
+
+msgid "Sending %1 to %2."
+msgstr "Envoi de %1 vers %2."
+
+msgid "Sending %1 to the home folder."
+msgstr "Envoi de %1 vers le dossier personnel."
+
+msgid "None of those transfers is paused or failed."
+msgstr "Aucun de ces transferts n’est en pause ni en échec."
+
+msgid "Drop to upload to %1"
+msgstr "Déposer pour envoyer vers %1"
+
+msgid "the upload folder"
+msgstr "le dossier d’envoi"
+
+msgid "Saved in the system keyring"
+msgstr "Enregistré dans le trousseau du système"
+
+msgid "Forget"
+msgstr "Oublier"
+
+msgid "Forget the saved secret"
+msgstr "Oublier le secret enregistré"
+
+msgid "Courier logo"
+msgstr "Logo de Courier"
+
+msgid "Courier"
+msgstr "Courier"
+
+msgid "Courier is in beta. Keep a copy of anything important until you trust it with your files."
+msgstr "Courier est en bêta. Gardez une copie de tout ce qui compte tant que vous ne lui faites pas confiance pour vos fichiers."
+
+msgid "Beta"
+msgstr "Bêta"
+
+msgid "BETA"
+msgstr "BÊTA"
+
+msgid "Sorted here. Delivered there."
+msgstr "Rangé ici. Livré là-bas."
+
+msgid "Transfers (%1)"
+msgstr "Transferts (%1)"
+
+msgid "Transfers"
+msgstr "Transferts"
+
+msgid "Back to the transfers"
+msgstr "Retour aux transferts"
+
+msgid "Back to the server"
+msgstr "Retour au serveur"
+
+msgid "Settings"
+msgstr "Paramètres"
+
+msgid "About Courier"
+msgstr "À propos de Courier"
+
+msgid "About Courier %1"
+msgstr "À propos de Courier %1"
+
+msgid "Courier is provided on a best-effort basis, with no warranty. It uploads, downloads, and replaces files on your server, and can delete them from this computer once they are sent. Back up your media before using it. The authors accept zero liability for lost, damaged, overwritten, or incomplete files, or any other loss from using this plugin."
+msgstr "Courier est fourni au mieux, sans garantie. Il envoie, télécharge et remplace des fichiers sur votre serveur, et peut les supprimer de cet ordinateur une fois envoyés. Sauvegardez vos médias avant de l’utiliser. Les auteurs déclinent toute responsabilité pour des fichiers perdus, endommagés, écrasés ou incomplets, ou toute autre perte liée à l’utilisation de ce plugin."
+
+msgid "Free software under the MIT License, provided as is."
+msgstr "Logiciel libre sous licence MIT, fourni tel quel."
+
+msgid "Window size"
+msgstr "Taille de la fenêtre"
+
+msgid "Update MediaFlo to use these Courier settings"
+msgstr "Mettez MediaFlo à jour pour utiliser ces paramètres de Courier"
+
+msgid "Applied files upload to this server"
+msgstr "Les fichiers appliqués sont envoyés vers ce serveur"
+
+msgid "Not in use yet"
+msgstr "Pas encore utilisé"
+
+msgid "Update MediaFlo to upload files with Courier."
+msgstr "Mettez MediaFlo à jour pour envoyer des fichiers avec Courier."
+
+msgid "To keep files on this computer instead, click the SFTP target beside Upload to in MediaFlo's main window and pick This computer."
+msgstr "Pour garder plutôt les fichiers sur cet ordinateur, cliquez sur la cible SFTP à côté de Envoyer vers dans la fenêtre principale de MediaFlo et choisissez Cet ordinateur."
+
+msgid "Click the target beside Move to in MediaFlo's main window and pick the SFTP server."
+msgstr "Cliquez sur la cible à côté de Déplacer vers dans la fenêtre principale de MediaFlo et choisissez le serveur SFTP."
+
+msgid "Connections"
+msgstr "Connexions"
+
+msgid "Save named SFTP connections and choose which ones appear in MediaFlo’s Move To menu."
+msgstr "Enregistrez des connexions SFTP nommées et choisissez celles qui apparaissent dans le menu Déplacer vers de MediaFlo."
+
+msgid "Saved connection"
+msgstr "Connexion enregistrée"
+
+msgid "Add connection"
+msgstr "Ajouter une connexion"
+
+msgid "Discard edits"
+msgstr "Abandonner les modifications"
+
+msgid "Remove connection"
+msgstr "Supprimer la connexion"
+
+msgid "Connection name"
+msgstr "Nom de la connexion"
+
+msgid "Show in MediaFlo’s Move To menu"
+msgstr "Afficher dans le menu Déplacer vers de MediaFlo"
+
+msgid "Remove “%1”?"
+msgstr "Supprimer « %1 » ?"
+
+msgid "this connection"
+msgstr "cette connexion"
+
+msgid "This removes the saved connection and its password or passphrase. Files already on the server, and transfers in the queue, are not touched."
+msgstr "Cela supprime la connexion enregistrée et son mot de passe ou sa phrase de passe. Les fichiers déjà sur le serveur et les transferts dans la file ne sont pas touchés."
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Files keep the folders MediaFlo gives them, such as Movies/Film (2020)/, under the folder here. Missing folders are created."
+msgstr "Les fichiers gardent les dossiers que MediaFlo leur donne, comme Movies/Film (2020)/, sous le dossier indiqué ici. Les dossiers manquants sont créés."
+
+msgid "Address"
+msgstr "Adresse"
+
+msgid "nas.local or 192.168.1.20"
+msgstr "nas.local ou 192.168.1.20"
+
+msgid "Server address"
+msgstr "Adresse du serveur"
+
+msgid "Port"
+msgstr "Port"
+
+msgid "Folder on the server"
+msgstr "Dossier sur le serveur"
+
+msgid "/srv/media — leave empty for the home folder"
+msgstr "/srv/media — laisser vide pour le dossier personnel"
+
+msgid "Browse"
+msgstr "Parcourir"
+
+msgid "Sign in and look through the folders on the server"
+msgstr "Se connecter et parcourir les dossiers du serveur"
+
+msgid "Sign in"
+msgstr "Connexion"
+
+msgid "Passwords and passphrases stay in the system keyring, never in MediaFlo's settings."
+msgstr "Les mots de passe et phrases de passe restent dans le trousseau du système, jamais dans les paramètres de MediaFlo."
+
+msgid "User name"
+msgstr "Nom d’utilisateur"
+
+msgid "Sign in with"
+msgstr "Se connecter avec"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "SSH key file"
+msgstr "Fichier de clé SSH"
+
+msgid "Keys in ssh-agent"
+msgstr "Clés dans ssh-agent"
+
+msgid "Password and one-time code"
+msgstr "Mot de passe et code à usage unique"
+
+msgid "Type to replace the saved password"
+msgstr "Saisir pour remplacer le mot de passe enregistré"
+
+msgid "Key file"
+msgstr "Fichier de clé"
+
+msgid "Choose an SSH key"
+msgstr "Choisir une clé SSH"
+
+msgid "Passphrase"
+msgstr "Phrase de passe"
+
+msgid "Type to replace the saved passphrase"
+msgstr "Saisir pour remplacer la phrase de passe enregistrée"
+
+msgid "None, or ask each time"
+msgstr "Aucune, ou demander à chaque fois"
+
+msgid "Key passphrase"
+msgstr "Phrase de passe de la clé"
+
+msgid "Courier asks for the code at each upload. Automation can't type codes, so it can't upload to this server."
+msgstr "Courier demande le code à chaque envoi. L’automatisation ne peut pas saisir de code : elle ne peut donc pas envoyer vers ce serveur."
+
+msgid "No system keyring is available, so passwords can't be saved. Courier asks for them at each upload, and Automation can't upload."
+msgstr "Aucun trousseau système n’est disponible : les mots de passe ne peuvent pas être enregistrés. Courier les demande à chaque envoi, et l’automatisation ne peut pas envoyer."
+
+msgid "Uploads"
+msgstr "Envois"
+
+msgid "Each file is sent as name.part and renamed once complete, so the server never shows half a file."
+msgstr "Chaque fichier est envoyé sous le nom nom.part puis renommé une fois complet : le serveur ne montre jamais un fichier à moitié envoyé."
+
+msgid "Upload files other plugins send"
+msgstr "Envoyer les fichiers transmis par d’autres plugins"
+
+msgid "Undo in MediaFlo changes only files on this computer; uploaded copies stay on the server."
+msgstr "Annuler dans MediaFlo ne modifie que les fichiers de cet ordinateur ; les copies envoyées restent sur le serveur."
+
+msgid "Uploads and downloads run in the background, so MediaFlo carries on meanwhile. Paused or interrupted files go on where they stopped, even after MediaFlo restarts."
+msgstr "Les envois et téléchargements se font en arrière-plan : MediaFlo continue pendant ce temps. Les fichiers en pause ou interrompus reprennent où ils s’étaient arrêtés, même après un redémarrage de MediaFlo."
+
+msgid "2 at a time"
+msgstr "2 à la fois"
+
+msgid "3 at a time"
+msgstr "3 à la fois"
+
+msgid "4 at a time"
+msgstr "4 à la fois"
+
+msgid "5 at a time"
+msgstr "5 à la fois"
+
+msgid "Replace files already on this computer when downloading"
+msgstr "Remplacer les fichiers déjà sur cet ordinateur lors du téléchargement"
+
+msgid "When a downloaded file is uploaded again, replace the original on the server"
+msgstr "Quand un fichier téléchargé est renvoyé, remplacer l’original sur le serveur"
+
+msgid "Then delete the copy on this computer"
+msgstr "Puis supprimer la copie sur cet ordinateur"
+
+msgid "Downloads go to the folder Automation watches, so they are processed and uploaded again by themselves, or else to MediaFlo's default folder. Files from the upload folder keep their folders, so MediaFlo sees the same collection."
+msgstr "Les téléchargements vont dans le dossier surveillé par l’automatisation, pour être traités et renvoyés d’eux-mêmes, ou sinon dans le dossier par défaut de MediaFlo. Les fichiers du dossier d’envoi gardent leurs dossiers, pour que MediaFlo voie la même collection."
+
+msgid "Open as an app"
+msgstr "Ouvrir comme une application"
+
+msgid "Add Courier to your app launcher to open it on its own, without the MediaFlo window. MediaFlo waits in the system tray meanwhile."
+msgstr "Ajoutez Courier à votre lanceur d’applications pour l’ouvrir seul, sans la fenêtre de MediaFlo. MediaFlo attend pendant ce temps dans la zone de notification."
+
+msgid "Courier in the app launcher"
+msgstr "Courier dans le lanceur d’applications"
+
+msgid "Server to browse"
+msgstr "Serveur à parcourir"
+
+msgid "Up"
+msgstr "Remonter"
+
+msgid "This computer"
+msgstr "Cet ordinateur"
+
+msgid "Hide the files on this computer"
+msgstr "Masquer les fichiers de cet ordinateur"
+
+msgid "Show the files on this computer beside the server's"
+msgstr "Afficher les fichiers de cet ordinateur à côté de ceux du serveur"
+
+msgid "Shown"
+msgstr "Affichés"
+
+msgid "Hidden"
+msgstr "Masqués"
+
+msgid "Hidden items"
+msgstr "Éléments masqués"
+
+msgid "Refresh"
+msgstr "Actualiser"
+
+msgid "Up one folder"
+msgstr "Dossier parent"
+
+msgid "Home folder"
+msgstr "Dossier personnel"
+
+msgid "Select %1"
+msgstr "Choisir %1"
+
+msgid "No server yet"
+msgstr "Pas encore de serveur"
+
+msgid "Couldn't open this folder"
+msgstr "Impossible d’ouvrir ce dossier"
+
+msgid "This folder is empty"
+msgstr "Ce dossier est vide"
+
+msgid "Add your server and user name in Settings, then save."
+msgstr "Ajoutez votre serveur et votre nom d’utilisateur dans les paramètres, puis enregistrez."
+
+msgid "Drop files here to upload them to this folder."
+msgstr "Déposez des fichiers ici pour les envoyer dans ce dossier."
+
+#, qt-format
+msgid "Upload %n items"
+msgid_plural "Upload %n items"
+msgstr[0] "Envoyer %n élément"
+msgstr[1] "Envoyer %n éléments"
+
+msgid "Upload"
+msgstr "Envoyer"
+
+msgid "Upload what is selected here to %1"
+msgstr "Envoyer ce qui est choisi ici vers %1"
+
+#, qt-format
+msgid "Download %n items here"
+msgid_plural "Download %n items here"
+msgstr[0] "Télécharger %n élément ici"
+msgstr[1] "Télécharger %n éléments ici"
+
+msgid "Download here"
+msgstr "Télécharger ici"
+
+msgid "Download what is selected on the server to %1"
+msgstr "Télécharger ce qui est choisi sur le serveur dans %1"
+
+msgid "Showing the first %1 items; %2 more are not listed."
+msgstr "Les %1 premiers éléments sont affichés ; %2 autres ne sont pas listés."
+
+msgid "Nothing to download"
+msgstr "Rien à télécharger"
+
+msgid "1 file · %1"
+msgstr "1 fichier · %1"
+
+msgid "%1 files · %2"
+msgstr "%1 fichiers · %2"
+
+msgid "The folders picked are empty."
+msgstr "Les dossiers choisis sont vides."
+
+msgid "To %1"
+msgstr "Vers %1"
+
+msgid "Everything in the selected folder, to %1"
+msgstr "Tout le contenu du dossier choisi, vers %1"
+
+msgid "From %1 selected items, folders included, to %2"
+msgstr "Depuis %1 éléments choisis, dossiers compris, vers %2"
+
+msgid "%1 free there"
+msgstr "%1 libres là-bas"
+
+msgid "There isn't enough free space for all of it."
+msgstr "Il n’y a pas assez d’espace libre pour tout."
+
+msgid "1 item could not be opened and is left out."
+msgstr "1 élément n’a pas pu être ouvert et est écarté."
+
+msgid "%1 items could not be opened and are left out."
+msgstr "%1 éléments n’ont pas pu être ouverts et sont écartés."
+
+msgid "Download"
+msgstr "Télécharger"
+
+msgid "1 transfer in the history"
+msgstr "1 transfert dans l’historique"
+
+msgid "%1 transfers in the history"
+msgstr "%1 transferts dans l’historique"
+
+msgid "Nothing to send or fetch."
+msgstr "Rien à envoyer ni à récupérer."
+
+#, qt-format
+msgid "%n sending"
+msgid_plural "%n sending"
+msgstr[0] "%n en cours d’envoi"
+msgstr[1] "%n en cours d’envoi"
+
+#, qt-format
+msgid "%n waiting"
+msgid_plural "%n waiting"
+msgstr[0] "%n en attente"
+msgstr[1] "%n en attente"
+
+#, qt-format
+msgid "%n paused"
+msgid_plural "%n paused"
+msgstr[0] "%n en pause"
+msgstr[1] "%n en pause"
+
+#, qt-format
+msgid "%n failed"
+msgid_plural "%n failed"
+msgstr[0] "%n en échec"
+msgstr[1] "%n en échec"
+
+msgid "Queue"
+msgstr "File"
+
+msgid "History"
+msgstr "Historique"
+
+msgid "Show the transfers in the queue"
+msgstr "Afficher les transferts de la file"
+
+msgid "Show transfers that have finished, failed or been cancelled"
+msgstr "Afficher les transferts terminés, en échec ou annulés"
+
+msgid "Courier could not sign in on its own: %1"
+msgstr "Courier n’a pas pu se connecter seul : %1"
+
+msgid "Signing in to %1"
+msgstr "Connexion à %1"
+
+msgid "No finished transfers yet"
+msgstr "Pas encore de transferts terminés"
+
+msgid "Uploads and downloads show here once they finish, fail or are cancelled."
+msgstr "Les envois et téléchargements apparaissent ici une fois terminés, en échec ou annulés."
+
+msgid "Progress of %1"
+msgstr "Progression de %1"
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Resume"
+msgstr "Reprendre"
+
+msgid "Files MediaFlo uploads, and files you download from the server to process again, show here."
+msgstr "Les fichiers que MediaFlo envoie, et ceux que vous téléchargez du serveur pour les retraiter, apparaissent ici."
+
+msgid "Files MediaFlo uploads show here."
+msgstr "Les fichiers que MediaFlo envoie apparaissent ici."
+
+msgid "%1 · the upload folder"
+msgstr "%1 · le dossier d’envoi"
+
+msgid "Working…"
+msgstr "En cours…"
+
+msgid "Save to keep your changes."
+msgstr "Enregistrez pour garder vos modifications."
+
+msgid "Working"
+msgstr "En cours"
+
+msgid "Clear"
+msgstr "Effacer"
+
+msgid "Select all"
+msgstr "Tout choisir"
+
+msgid "Download (%1)"
+msgstr "Télécharger (%1)"
+
+msgid "Download the selected files and folders to process them again in MediaFlo"
+msgstr "Télécharger les fichiers et dossiers choisis pour les retraiter dans MediaFlo"
+
+msgid "Clear history"
+msgstr "Effacer l’historique"
+
+msgid "Upload here"
+msgstr "Envoyer ici"
+
+msgid "Send uploads to %1"
+msgstr "Envoyer les envois vers %1"
+
+msgid "Forget server key"
+msgstr "Oublier la clé du serveur"
+
+msgid "Use this only when you know the server's key changed, such as after reinstalling it."
+msgstr "Ne l’utilisez que si vous savez que la clé du serveur a changé, par exemple après sa réinstallation."
+
+msgid "Test connection"
+msgstr "Tester la connexion"
+
+msgid "Testing the connection to %1"
+msgstr "Test de la connexion à %1"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Open"
+msgstr "Ouvrir"
+
+#, qt-format
+msgid "Download %n items"
+msgid_plural "Download %n items"
+msgstr[0] "Télécharger %n élément"
+msgstr[1] "Télécharger %n éléments"
+
+msgid "Ctrl+D"
+msgstr "Ctrl+D"
+
+msgid "Download to %1 to process again in MediaFlo"
+msgstr "Télécharger dans %1 pour retraiter dans MediaFlo"
+
+msgid "MediaFlo’s default folder"
+msgstr "Le dossier par défaut de MediaFlo"
+
+msgid "Download to…"
+msgstr "Télécharger dans…"
+
+msgid "Choose a folder on this computer for these downloads only."
+msgstr "Choisir un dossier de cet ordinateur pour ces téléchargements seulement."
+
+msgid "Download to This computer"
+msgstr "Télécharger dans Cet ordinateur"
+
+msgid "Download to %1, the folder open beside the server"
+msgstr "Télécharger dans %1, le dossier ouvert à côté du serveur"
+
+msgid "Deselect"
+msgstr "Désélectionner"
+
+msgid "Select"
+msgstr "Choisir"
+
+msgid "Ctrl+A"
+msgstr "Ctrl+A"
+
+msgid "Send uploads to this folder"
+msgstr "Envoyer les envois vers ce dossier"
+
+msgid "Send uploads here"
+msgstr "Envoyer les envois ici"
+
+msgid "Upload MediaFlo’s files to %1 from now on."
+msgstr "Envoyer désormais les fichiers de MediaFlo vers %1."
+
+msgid "Retry"
+msgstr "Réessayer"
+
+msgid "Space"
+msgstr "Espace"
+
+msgid "Del"
+msgstr "Suppr"
+
+msgid "Show in folder"
+msgstr "Afficher dans le dossier"
+
+msgid "Show on server"
+msgstr "Afficher sur le serveur"
+
+msgid "Uploads applied files to your server"
+msgstr "Envoie les fichiers appliqués vers votre serveur"
+
+msgid "SFTP"
+msgstr "SFTP"
+
+msgid "Browse servers"
+msgstr "Parcourir les serveurs"
