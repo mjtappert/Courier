@@ -411,7 +411,11 @@ Rectangle {
         return parts
     }
 
+    // Sizes in MediaFlo's units (decimal GB or binary GiB) from MediaFlo 1.19.4; before that, as Courier showed them.
+    readonly property string sizeUnits: theme.sizeUnits ?? ""
     function humanSize(bytes) {
+        if (sizeUnits !== "" && typeof theme.sizeText === "function")
+            return theme.sizeText(bytes)
         const units = ["B", "KB", "MB", "GB", "TB"]
         let value = bytes
         let unit = 0
