@@ -307,9 +307,6 @@ msgstr "Logo de Courier"
 msgid "Courier"
 msgstr "Courier"
 
-msgid "Courier is in beta. Keep a copy of anything important until you trust it with your files."
-msgstr "Courier est en bêta. Gardez une copie de tout ce qui compte tant que vous ne lui faites pas confiance pour vos fichiers."
-
 msgid "Beta"
 msgstr "Bêta"
 
@@ -334,23 +331,11 @@ msgstr "Retour au serveur"
 msgid "Settings"
 msgstr "Paramètres"
 
-msgid "About Courier"
-msgstr "À propos de Courier"
-
-msgid "About Courier %1"
-msgstr "À propos de Courier %1"
-
 msgid "Courier is provided on a best-effort basis, with no warranty. It uploads, downloads, and replaces files on your server, and can delete them from this computer once they are sent. Back up your media before using it. The authors accept zero liability for lost, damaged, overwritten, or incomplete files, or any other loss from using this plugin."
 msgstr "Courier est fourni au mieux, sans garantie. Il envoie, télécharge et remplace des fichiers sur votre serveur, et peut les supprimer de cet ordinateur une fois envoyés. Sauvegardez vos médias avant de l’utiliser. Les auteurs déclinent toute responsabilité pour des fichiers perdus, endommagés, écrasés ou incomplets, ou toute autre perte liée à l’utilisation de ce plugin."
 
-msgid "Free software under the MIT License, provided as is."
-msgstr "Logiciel libre sous licence MIT, fourni tel quel."
-
 msgid "Window size"
 msgstr "Taille de la fenêtre"
-
-msgid "Update MediaFlo to use these Courier settings"
-msgstr "Mettez MediaFlo à jour pour utiliser ces paramètres de Courier"
 
 msgid "Applied files upload to this server"
 msgstr "Les fichiers appliqués sont envoyés vers ce serveur"
@@ -370,7 +355,7 @@ msgstr "Cliquez sur la cible à côté de Déplacer vers dans la fenêtre princi
 msgid "Connections"
 msgstr "Connexions"
 
-msgid "Save named SFTP connections and choose which ones appear in MediaFlo’s Move To menu."
+msgid "Save named SFTP connections and choose which ones appear in MediaFlo's Move to menu."
 msgstr "Enregistrez des connexions SFTP nommées et choisissez celles qui apparaissent dans le menu Déplacer vers de MediaFlo."
 
 msgid "Saved connection"
@@ -388,7 +373,7 @@ msgstr "Supprimer la connexion"
 msgid "Connection name"
 msgstr "Nom de la connexion"
 
-msgid "Show in MediaFlo’s Move To menu"
+msgid "Show in MediaFlo's Move to menu"
 msgstr "Afficher dans le menu Déplacer vers de MediaFlo"
 
 msgid "Remove “%1”?"
@@ -508,12 +493,6 @@ msgstr "4 à la fois"
 msgid "5 at a time"
 msgstr "5 à la fois"
 
-msgid "Replace files already on this computer when downloading"
-msgstr "Remplacer les fichiers déjà sur cet ordinateur lors du téléchargement"
-
-msgid "When a downloaded file is uploaded again, replace the original on the server"
-msgstr "Quand un fichier téléchargé est renvoyé, remplacer l’original sur le serveur"
-
 msgid "Then delete the copy on this computer"
 msgstr "Puis supprimer la copie sur cet ordinateur"
 
@@ -610,26 +589,8 @@ msgstr "Les %1 premiers éléments sont affichés ; %2 autres ne sont pas listé
 msgid "Nothing to download"
 msgstr "Rien à télécharger"
 
-msgid "1 file · %1"
-msgstr "1 fichier · %1"
-
-msgid "%1 files · %2"
-msgstr "%1 fichiers · %2"
-
 msgid "The folders picked are empty."
 msgstr "Les dossiers choisis sont vides."
-
-msgid "To %1"
-msgstr "Vers %1"
-
-msgid "Everything in the selected folder, to %1"
-msgstr "Tout le contenu du dossier choisi, vers %1"
-
-msgid "From %1 selected items, folders included, to %2"
-msgstr "Depuis %1 éléments choisis, dossiers compris, vers %2"
-
-msgid "%1 free there"
-msgstr "%1 libres là-bas"
 
 msgid "There isn't enough free space for all of it."
 msgstr "Il n’y a pas assez d’espace libre pour tout."
@@ -778,7 +739,7 @@ msgstr "Ctrl+D"
 msgid "Download to %1 to process again in MediaFlo"
 msgstr "Télécharger dans %1 pour retraiter dans MediaFlo"
 
-msgid "MediaFlo’s default folder"
+msgid "MediaFlo's default folder"
 msgstr "Le dossier par défaut de MediaFlo"
 
 msgid "Download to…"
@@ -808,7 +769,7 @@ msgstr "Envoyer les envois vers ce dossier"
 msgid "Send uploads here"
 msgstr "Envoyer les envois ici"
 
-msgid "Upload MediaFlo’s files to %1 from now on."
+msgid "Upload MediaFlo's files to %1 from now on."
 msgstr "Envoyer désormais les fichiers de MediaFlo vers %1."
 
 msgid "Retry"
@@ -834,3 +795,78 @@ msgstr "SFTP"
 
 msgid "Browse servers"
 msgstr "Parcourir les serveurs"
+
+msgid "%1 %"
+msgstr "%1 %"
+
+msgid "Browse the server"
+msgstr "Parcourir le serveur"
+
+msgid "Browsing"
+msgstr "Exploration"
+
+msgid "Courier is in beta, so keep a copy of anything important until you trust it."
+msgstr "Courier est en bêta : gardez une copie de tout ce qui est important tant que vous ne lui faites pas confiance."
+
+msgid "Destination"
+msgstr "Destination"
+
+msgid "Everything in the selected folder"
+msgstr "Tout le contenu du dossier choisi"
+
+msgid "Files"
+msgstr "Fichiers"
+
+msgid "Free space"
+msgstr "Espace libre"
+
+msgid "From %1 selected items, folders included"
+msgstr "Depuis %1 éléments choisis, dossiers compris"
+
+msgid "Look at this folder again (F5)"
+msgstr "Relire ce dossier (F5)"
+
+msgid "Needs a newer MediaFlo"
+msgstr "Demande un MediaFlo plus récent"
+
+msgid "Not enough"
+msgstr "Insuffisant"
+
+msgid "Off keeps a file that is already on this computer."
+msgstr "Désactivé, un fichier déjà présent sur cet ordinateur est conservé."
+
+msgid "Open settings"
+msgstr "Ouvrir les paramètres"
+
+msgid "Progress"
+msgstr "Progression"
+
+msgid "Reading the folder…"
+msgstr "Lecture du dossier…"
+
+msgid "Ready to download"
+msgstr "Prêt à télécharger"
+
+msgid "Replace files when downloading"
+msgstr "Remplacer les fichiers au téléchargement"
+
+msgid "Replace the original on the server"
+msgstr "Remplacer l’original sur le serveur"
+
+msgid "Signing in"
+msgstr "Connexion en cours"
+
+msgid "Size"
+msgstr "Taille"
+
+msgid "Starting…"
+msgstr "Démarrage…"
+
+msgid "Testing"
+msgstr "Test en cours"
+
+msgid "Try again"
+msgstr "Réessayer"
+
+msgid "When a downloaded file is uploaded again, it takes the place of the original."
+msgstr "Quand un fichier téléchargé est de nouveau envoyé, il prend la place de l’original."
