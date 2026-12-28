@@ -10,14 +10,13 @@ import MediaFlo.PluginControls 1.0
 // The components below mirror MediaFlo's own Settings controls, so the window looks like part of MediaFlo.
 Rectangle {
     id: root
-    implicitWidth: 760
-    implicitHeight: 680
-    color: windowColor
+    implicitWidth: 1040
+    implicitHeight: 720
+    color: theme.window
     // MediaFlo's messages float above the footer bar.
     property int messageInset: footerBar.visible ? footerBar.height : 0
 
     readonly property var host: typeof transcoder === "undefined" ? null : transcoder // qmllint disable unqualified
-    readonly property var hostTheme: typeof theme === "undefined" ? null : theme // qmllint disable unqualified
     readonly property var job: host ? host.state : ({})
     readonly property var saved: job.pluginSettings || ({})
     readonly property bool multipleConnections: job.uploadTargets === true
@@ -33,23 +32,13 @@ Rectangle {
         || ((job.uploadTarget ?? "") === connectionId && connections.some(entry => entry.profileId === connectionId && entry.showInMoveTo)))
     readonly property var action: job.uploadAction || ({ name: "", running: false, ok: true, text: "" })
     readonly property bool actionRunning: action.running === true
+    // How far along the running action says it is, from 0 to 1, or -1 when it can't say.
+    readonly property real actionProgress: action.progress ?? -1
+    // The actions that show the progress strip under the header.
+    readonly property bool stripped: actionRunning && ["browse", "test", "signin", "forget", "measure"].includes(action.name)
     readonly property bool wide: width >= 620
 
-    readonly property color windowColor: hostTheme ? hostTheme.window : systemColors.window
-    readonly property color textColor: hostTheme ? hostTheme.text : systemColors.windowText
-    readonly property color mutedColor: hostTheme ? hostTheme.muted : systemColors.placeholderText
-    readonly property color panelColor: hostTheme ? hostTheme.panel : systemColors.base
-    readonly property color raisedColor: hostTheme ? hostTheme.raised : systemColors.button
-    readonly property color selectedColor: hostTheme ? hostTheme.selected : systemColors.midlight
-    readonly property color dropRowColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.22)
-    readonly property color borderColor: hostTheme ? hostTheme.border : systemColors.mid
-    readonly property color accentColor: hostTheme ? hostTheme.accent : systemColors.highlight
-    readonly property color accentTextColor: hostTheme ? hostTheme.accentText : systemColors.highlightedText
-    readonly property color remoteColor: hostTheme && hostTheme.remote ? hostTheme.remote : "#965ae2"
-    readonly property color goodColor: hostTheme && hostTheme.ready ? hostTheme.ready : "#2ea043"
-    readonly property color badColor: hostTheme && hostTheme.red ? hostTheme.red : "#d64541"
-    readonly property color warnColor: hostTheme && hostTheme.orange ? hostTheme.orange : "#e27d1e"
-    readonly property real cornerScale: hostTheme ? hostTheme.corner : 1
+    readonly property color dropRowColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.22)
 
     // The same window sizes as TME's size button; MediaFlo before setWindowSize only maximizes or goes full screen.
     readonly property bool canSizeWindow: typeof host?.setWindowSize === "function"
@@ -137,8 +126,6 @@ Rectangle {
         const port = portField.text.trim()
         return user + "@" + server + (port !== "" && port !== "22" ? ":" + port : "") + ":" + (folderField.text.trim() || "~")
     }
-
-    SystemPalette { id: systemColors }
 
     function secretName(name) {
         return connectionId === "" ? name : name + "-" + connectionId
@@ -1009,9 +996,10 @@ Rectangle {
                   done: qsTr("Done"), cancelled: qsTr("Cancelled") })[state] || state
     }
 
-    function stateColor(state) {
-        return state === "failed" ? badColor : state === "done" ? goodColor : state === "paused" ? warnColor
-               : state === "running" ? accentColor : mutedColor
+    // The status level MediaFlo's StatusPill and StatusDot draw each transfer state in.
+    function stateLevel(state) {
+        return state === "failed" ? "bad" : state === "done" ? "good" : state === "paused" ? "warning"
+               : state === "running" ? "info" : "muted"
     }
 
     // Remote control (MediaFlo 1.17.0 and later): the transfer queue, a few settings and the main actions, for
@@ -1207,33 +1195,52 @@ Rectangle {
         browseIfIdle()
     }
 
-    // MediaFlo's line icons, drawn in `ink`.
-    // An empty list: an icon, a title and a hint, centered in the list. While files are dragged over the window it becomes the drop target.
+    // An empty list: an icon, a title and a hint, centered in the list, and a button when there is something to do
+    // about it. While files are dragged over the window it becomes the drop target.
     component ZeroState: Item {
         id: zero
         property string iconName: ""
         property string title: ""
         property string hint: ""
-        property color titleColor: root.textColor
+        property bool busy: false
+        property string actionText: ""
+        property string actionIcon: ""
+        signal activated()
         readonly property bool dropping: visible && uploadDrop.welcome
         readonly property string dropTitle: qsTr("Drop to upload to %1").arg(root.dropFolder || qsTr("the upload folder"))
         // MediaFlo 1.14.6 and later draw this with their own EmptyState. Naming dropTarget makes creating it fail on
-        // older versions, which lack the drop properties, so the copy below stays for them, and for a coloured title,
-        // which EmptyState does not offer.
+        // older versions, which lack the drop properties, so the copy below stays for them.
         property Item shared: null
-        readonly property bool useShared: shared !== null && Qt.colorEqual(titleColor, root.textColor)
+        readonly property bool useShared: shared !== null
         anchors.fill: parent
+        function find(item, name) {
+            for (const child of item.children) {
+                if (child.objectName === name)
+                    return child
+                const inside = find(child, name)
+                if (inside)
+                    return inside
+            }
+            return null
+        }
         Component.onCompleted: {
             try {
-                shared = Qt.createQmlObject("import MediaFlo.PluginControls 1.0; EmptyState { anchors.fill: parent; dropTarget: false }",
+                shared = Qt.createQmlObject("import MediaFlo.PluginControls 1.0; EmptyState { anchors.fill: parent; dropTarget: false; ActionButton { objectName: \"zeroAction\"; primary: true } }",
                                             zero, "CourierZeroState")
                 shared.visible = Qt.binding(() => zero.useShared)
                 shared.dropping = Qt.binding(() => zero.dropping)
-                shared.dropColor = Qt.binding(() => root.accentColor)
+                shared.dropColor = Qt.binding(() => theme.accent)
                 shared.iconName = Qt.binding(() => zero.iconName)
                 shared.title = Qt.binding(() => zero.title)
+                shared.busy = Qt.binding(() => zero.busy)
                 shared.dropTitle = Qt.binding(() => zero.dropTitle)
                 shared.hint = Qt.binding(() => zero.hint)
+                const button = find(shared, "zeroAction")
+                button.objectName = Qt.binding(() => zero.objectName + "Action")
+                button.text = Qt.binding(() => zero.actionText)
+                button.iconName = Qt.binding(() => zero.actionIcon)
+                button.visible = Qt.binding(() => zero.actionText !== "")
+                button.clicked.connect(() => zero.activated())
             } catch (error) {
                 if (shared) shared.destroy()
                 shared = null
@@ -1242,10 +1249,10 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             visible: zero.dropping && !zero.useShared
-            radius: 12 * root.cornerScale
-            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12)
+            radius: 12 * theme.corner
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.12)
             border.width: 2
-            border.color: root.accentColor
+            border.color: theme.accent
         }
         Column {
             anchors.centerIn: parent
@@ -1256,17 +1263,25 @@ Rectangle {
             Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
             Glyph {
                 anchors.horizontalCenter: parent.horizontalCenter
+                visible: !zero.busy
                 iconName: zero.dropping ? "export" : zero.iconName
-                ink: zero.dropping ? root.accentColor : root.mutedColor
+                ink: zero.dropping ? theme.accent : theme.muted
                 width: 32
                 height: 32
+            }
+            MediaProgressBar {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 140
+                visible: zero.busy
+                indeterminate: true
+                Accessible.name: zero.title
             }
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: zero.dropping ? zero.dropTitle : zero.title
-                color: zero.dropping ? root.textColor : zero.titleColor
+                color: theme.text
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
             }
@@ -1276,40 +1291,150 @@ Rectangle {
                 wrapMode: Text.WordWrap
                 visible: !zero.dropping && zero.hint !== ""
                 text: zero.hint
-                color: root.mutedColor
+                color: theme.muted
                 font.pixelSize: 13
+            }
+            ActionButton {
+                objectName: zero.objectName + "Action"
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: !zero.dropping && zero.actionText !== ""
+                primary: true
+                text: zero.actionText
+                iconName: zero.actionIcon
+                onClicked: zero.activated()
             }
         }
     }
 
-    // A small rounded label with a coloured dot, as MediaFlo marks states.
-    component StatePill: Rectangle {
-        property string label: ""
-        property color tone: root.mutedColor
-        implicitWidth: pillText.implicitWidth + 28
-        implicitHeight: 20
-        radius: root.cornerScale > 0 ? height / 2 : 2
-        color: Qt.rgba(tone.r, tone.g, tone.b, 0.16)
-        border.width: 1
-        border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.4)
-        Accessible.ignored: true
-        Rectangle {
-            x: 9
-            anchors.verticalCenter: parent.verticalCenter
-            width: 6
-            height: 6
-            radius: 3
-            color: parent.tone
+    // The checkbox of a file row, here and on This computer's side.
+    component RowCheck: CheckBox {
+        padding: 0
+        indicator: Rectangle {
+            implicitWidth: 18
+            implicitHeight: 18
+            radius: 4 * theme.corner
+            color: parent.checked ? theme.accent : "transparent"
+            border.color: parent.checked ? theme.accent : theme.border
+            border.width: 1.5
+            Glyph {
+                anchors.centerIn: parent
+                width: 12
+                height: 12
+                visible: parent.parent.checked && drawing !== ""
+                iconName: "check"
+                ink: theme.accentText
+            }
         }
-        Text {
-            id: pillText
-            x: 19
-            anchors.verticalCenter: parent.verticalCenter
-            text: parent.label
-            textFormat: Text.PlainText
-            color: root.textColor
-            font.pixelSize: 11
-            font.weight: Font.DemiBold
+    }
+
+    // A row of buttons that drop their labels together, and only when they stop fitting (Settings → Button labels).
+    // `reserve` is the room the stretching items in the row, such as a path or a summary, need as a least.
+    component FitRow: RowLayout {
+        id: fit
+        property real reserve: 0
+        readonly property real labelledWidth: {
+            let total = reserve
+            let shown = 0
+            for (const child of children) {
+                if (!child.visible)
+                    continue
+                shown++
+                if (child.labelledWidth !== undefined)
+                    total += child.labelledWidth
+                else if (!child.Layout.fillWidth)
+                    total += child.Layout.preferredWidth > 0 ? child.Layout.preferredWidth : child.implicitWidth
+            }
+            return total + Math.max(0, shown - 1) * spacing
+        }
+        readonly property bool roomy: width >= labelledWidth
+    }
+
+    // MediaFlo's StatusPill, with its dot breathing while `working`, as MediaFlo's own pills do.
+    component WorkPill: StatusPill {
+        id: workPill
+        property bool working: false
+        SequentialAnimation on opacity {
+            running: workPill.working && workPill.visible
+            loops: Animation.Infinite
+            onRunningChanged: if (!running) workPill.opacity = 1
+            NumberAnimation { to: 0.5; duration: 700; easing.type: Easing.InOutSine }
+            NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutSine }
+        }
+    }
+
+    // One fact about a download: a muted label over the value in bold, and a badge such as Not enough beside the label.
+    component FactTile: Rectangle {
+        id: factTile
+        property string label: ""
+        property string value: ""
+        property string tip: ""
+        property string badge: ""
+        property string badgeLevel: "warning"
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredWidth: 1
+        Layout.minimumWidth: 0
+        implicitHeight: factColumn.implicitHeight + 16
+        radius: 8 * theme.corner
+        color: theme.sunken
+        Accessible.role: Accessible.StaticText
+        Accessible.name: label + ": " + value + (badge ? ", " + badge : "")
+        Accessible.description: tip
+        HoverHandler { id: factHover }
+        ToolTip.visible: factHover.hovered && factTile.tip !== ""
+        ToolTip.delay: 400
+        ToolTip.text: factTile.tip
+        ColumnLayout {
+            id: factColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+            spacing: 4
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: factTile.label
+                    color: theme.muted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                StatusPill {
+                    visible: factTile.badge !== ""
+                    Layout.preferredHeight: 18
+                    label: factTile.badge
+                    level: factTile.badgeLevel
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: factTile.value || "\u2014"
+                color: theme.text
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // A row of FactTiles, four across when there's room.
+    component FactGrid: GridLayout {
+        property var facts: []
+        Layout.fillWidth: true
+        columns: width >= 640 ? 4 : width >= 300 ? 2 : 1
+        columnSpacing: 8
+        rowSpacing: 8
+        uniformCellWidths: true
+        Repeater {
+            model: parent.facts
+            delegate: FactTile {
+                required property var modelData
+                objectName: "fact_" + (modelData.key || "")
+                label: modelData.label
+                value: modelData.value
+                tip: modelData.tip || ""
+                badge: modelData.badge || ""
+                badgeLevel: modelData.badgeLevel || "warning"
+            }
         }
     }
 
@@ -1320,16 +1445,16 @@ Rectangle {
         signal forget()
         visible: shown
         spacing: 6
-        Glyph { iconName: "check"; ink: root.goodColor; width: 12; height: 12 }
+        Glyph { iconName: "check"; ink: theme.good; width: 12; height: 12 }
         Text {
             text: qsTr("Saved in the system keyring")
-            color: root.mutedColor
-            font.pixelSize: 11
+            color: theme.muted
+            font.pixelSize: 12
         }
         Text {
             text: qsTr("Forget")
-            color: root.accentColor
-            font.pixelSize: 11
+            color: theme.accent
+            font.pixelSize: 12
             font.underline: forgetMouse.containsMouse
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Forget the saved secret")
@@ -1350,50 +1475,45 @@ Rectangle {
         // Header: Courier's logo and the server files go to, marked as remote like MediaFlo's footer target.
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 22
-            Layout.rightMargin: 22
-            Layout.topMargin: 18
-            Layout.bottomMargin: 14
-            spacing: 12
+            Layout.margins: 16
+            Layout.bottomMargin: 10
+            spacing: 10
             Image {
                 objectName: "courierLogo"
-                Layout.preferredWidth: 40
-                Layout.preferredHeight: 40
+                Layout.preferredWidth: 36
+                Layout.preferredHeight: 36
                 source: Qt.resolvedUrl("logo.svg")
-                sourceSize: Qt.size(80, 80)
+                sourceSize: Qt.size(72, 72)
                 smooth: true
                 Accessible.name: qsTr("Courier logo")
             }
             ColumnLayout {
-                Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 1
                 RowLayout {
                     spacing: 8
                     Text {
                         text: qsTr("Courier")
-                        color: root.textColor
-                        font.pixelSize: 21
-                        font.weight: Font.Bold
+                        color: theme.text
+                        font.pixelSize: 20
+                        font.weight: Font.DemiBold
                     }
                     Rectangle {
                         objectName: "courierBeta"
                         Layout.alignment: Qt.AlignVCenter
                         implicitWidth: betaText.implicitWidth + 12
                         implicitHeight: 16
-                        radius: 4 * root.cornerScale
-                        color: Qt.rgba(root.warnColor.r, root.warnColor.g, root.warnColor.b, 0.16)
-                        border.width: 1
-                        border.color: Qt.rgba(root.warnColor.r, root.warnColor.g, root.warnColor.b, 0.45)
+                        radius: 4 * theme.corner
+                        color: Qt.rgba(theme.warning.r, theme.warning.g, theme.warning.b, 0.16)
                         ToolTip.visible: betaMouse.containsMouse
-                        ToolTip.text: qsTr("Courier is in beta. Keep a copy of anything important until you trust it with your files.")
+                        ToolTip.text: qsTr("Courier is in beta, so keep a copy of anything important until you trust it.")
                         ToolTip.delay: 300
                         Accessible.name: qsTr("Beta")
                         Text {
                             id: betaText
                             anchors.centerIn: parent
                             text: qsTr("BETA")
-                            color: root.warnColor
+                            color: theme.warning
                             font.pixelSize: 9
                             font.weight: Font.Bold
                             font.letterSpacing: 0.6
@@ -1403,54 +1523,51 @@ Rectangle {
                 }
                 Text {
                     objectName: "courierTagline"
-                    Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    elide: Text.ElideRight
                     text: qsTr("Sorted here. Delivered there.")
-                    color: root.mutedColor
+                    color: theme.muted
                     font.pixelSize: 12
                 }
             }
             Item { Layout.fillWidth: true }
             Rectangle {
+                id: target
                 objectName: "courierTarget"
-                visible: root.width >= 700
-                // Shrinks (eliding the target) rather than pushing the window's content past its right edge.
-                Layout.fillWidth: true
-                Layout.minimumWidth: 140
+                // Where there is room the target is written out; in a narrow window it moves to the tooltip.
+                readonly property bool written: root.width >= 900
+                Layout.fillWidth: written
+                Layout.minimumWidth: written ? 140 : implicitWidth
                 Layout.preferredWidth: implicitWidth
-                Layout.maximumWidth: 330
-                implicitWidth: targetRow.implicitWidth + 26
+                Layout.maximumWidth: written ? 330 : implicitWidth
+                implicitWidth: targetRow.implicitWidth + 20
                 implicitHeight: 30
-                radius: 8 * root.cornerScale
+                radius: 8 * theme.corner
                 color: "transparent"
                 border.width: 1
-                border.color: root.borderColor
+                border.color: theme.border
+                Accessible.name: qsTr("SFTP") + " " + root.targetText
+                HoverHandler { id: targetHover }
+                ToolTip.visible: targetHover.hovered && (!target.written || targetLabel.truncated)
+                ToolTip.delay: 400
+                ToolTip.text: root.targetText
                 RowLayout {
                     id: targetRow
                     anchors.fill: parent
-                    anchors.leftMargin: 13
-                    anchors.rightMargin: 13
-                    spacing: 6
-                    Rectangle {
-                        implicitWidth: badge.implicitWidth + 12
-                        implicitHeight: 16
-                        radius: 4 * root.cornerScale
-                        color: Qt.rgba(root.remoteColor.r, root.remoteColor.g, root.remoteColor.b, 0.16)
-                        Text {
-                            id: badge
-                            anchors.centerIn: parent
-                            text: "SFTP"
-                            color: root.remoteColor
-                            font.pixelSize: 9
-                            font.weight: Font.Bold
-                            font.letterSpacing: 0.6
-                        }
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+                    StatusPill {
+                        objectName: "courierSftp"
+                        Layout.preferredHeight: 18
+                        level: "remote"
+                        label: qsTr("SFTP")
                     }
                     Text {
+                        id: targetLabel
                         Layout.fillWidth: true
+                        visible: target.written
                         text: root.targetText
-                        color: root.textColor
+                        color: theme.text
                         font.pixelSize: 13
                         font.weight: Font.Medium
                         elide: Text.ElideMiddle
@@ -1464,7 +1581,7 @@ Rectangle {
                 text: root.unfinishedTransfers > 0 ? qsTr("Transfers (%1)").arg(root.unfinishedTransfers) : qsTr("Transfers")
                 iconName: "import"
                 primary: root.showTransfers
-                tip: root.transferState.speed !== "" ? root.transferState.speed : ""
+                tip: root.transferState.speed !== "" ? root.transferState.speed : qsTr("Transfers")
                 onClicked: root.showTransfers ? root.transfersPage = false : root.openTransfers()
             }
 
@@ -1478,64 +1595,16 @@ Rectangle {
                 onClicked: root.showSettings = !root.showSettings
             }
 
-            ActionButton {
-                id: aboutButton
+            AboutButton {
                 objectName: "courierAbout"
-                implicitWidth: 30
-                implicitHeight: 30
-                padding: 0
-                leftPadding: 0
-                rightPadding: 0
-                iconName: "info"
-                Accessible.name: qsTr("About Courier")
-                ToolTip.text: Accessible.name
-                ToolTip.visible: hovered && !aboutPopup.visible
-                ToolTip.delay: 500
-                onClicked: aboutPopup.visible ? aboutPopup.close() : aboutPopup.open()
-
-                Popup {
-                    id: aboutPopup
-                    objectName: "courierAboutPopup"
-                    y: aboutButton.height + 4
-                    x: aboutButton.width - width
-                    width: 340
-                    padding: 14
-                    focus: true
-                    background: Rectangle {
-                        radius: 10 * root.cornerScale
-                        color: root.panelColor
-                        border.color: root.borderColor
-                    }
-                    contentItem: ColumnLayout {
-                        spacing: 8
-                        Text {
-                            objectName: "courierAboutTitle"
-                            text: root.job.pluginVersion ? qsTr("About Courier %1").arg(root.job.pluginVersion) : qsTr("About Courier")
-                            color: root.textColor
-                            font.pixelSize: 14
-                            font.weight: Font.Bold
-                        }
-                        Text {
-                            objectName: "courierDisclaimer"
-                            Layout.fillWidth: true
-                            text: qsTr("Courier is provided on a best-effort basis, with no warranty. It uploads, downloads, and replaces files on your server, and can delete them from this computer once they are sent. Back up your media before using it. The authors accept zero liability for lost, damaged, overwritten, or incomplete files, or any other loss from using this plugin.")
-                            color: root.textColor
-                            font.pixelSize: 12
-                            lineHeight: 1.15
-                            wrapMode: Text.WordWrap
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: qsTr("Free software under the MIT License, provided as is.") + " <a href=\"https://github.com/mjtappert/Courier\">github.com/mjtappert/Courier</a>"
-                            textFormat: Text.StyledText
-                            linkColor: root.accentColor
-                            color: root.mutedColor
-                            font.pixelSize: 11
-                            wrapMode: Text.WordWrap
-                            onLinkActivated: link => Qt.openUrlExternally(link)
-                            HoverHandler { cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                        }
-                    }
+                license: "MIT"
+                Text {
+                    objectName: "courierDisclaimer"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: theme.muted
+                    font.pixelSize: 12
+                    text: qsTr("Courier is provided on a best-effort basis, with no warranty. It uploads, downloads, and replaces files on your server, and can delete them from this computer once they are sent. Back up your media before using it. The authors accept zero liability for lost, damaged, overwritten, or incomplete files, or any other loss from using this plugin.")
                 }
             }
 
@@ -1550,9 +1619,7 @@ Rectangle {
                 iconName: root.job.fullScreen || root.job.maximized ? "collapse" : "expand"
                 Accessible.name: qsTr("Window size")
                 Accessible.role: Accessible.ButtonMenu
-                ToolTip.text: Accessible.name
-                ToolTip.visible: hovered && !windowMenu.visible
-                ToolTip.delay: 500
+                tip: windowMenu.visible ? "" : qsTr("Window size")
                 enabled: !!root.host
                 onClicked: windowMenu.visible ? windowMenu.close() : windowMenu.open()
 
@@ -1565,9 +1632,9 @@ Rectangle {
                     padding: 6
                     focus: true
                     background: Rectangle {
-                        radius: 10 * root.cornerScale
-                        color: root.panelColor
-                        border.color: root.borderColor
+                        radius: 10 * theme.corner
+                        color: theme.panel
+                        border.color: theme.border
                     }
                     contentItem: Column {
                         spacing: 2
@@ -1604,7 +1671,7 @@ Rectangle {
                                     Text {
                                         Layout.fillWidth: true
                                         text: sizeChoice.modelData.label
-                                        color: root.textColor
+                                        color: theme.text
                                         font.pixelSize: 13
                                         font.weight: sizeChoice.current ? Font.DemiBold : Font.Normal
                                     }
@@ -1615,8 +1682,8 @@ Rectangle {
                                     }
                                 }
                                 background: Rectangle {
-                                    radius: 6 * root.cornerScale
-                                    color: sizeChoice.hovered || sizeChoice.visualFocus ? root.raisedColor : "transparent"
+                                    radius: 6 * theme.corner
+                                    color: sizeChoice.hovered || sizeChoice.visualFocus ? theme.raised : "transparent"
                                 }
                             }
                         }
@@ -1631,6 +1698,57 @@ Rectangle {
                         ink: sizeButton.ink
                         Accessible.ignored: true
                     }
+                }
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.border }
+
+        // While browsing, testing or signing in: what it's doing, and how far along.
+        Rectangle {
+            objectName: "courierProgress"
+            Layout.fillWidth: true
+            visible: root.stripped
+            implicitHeight: progressColumn.implicitHeight + 20
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.07)
+            ColumnLayout {
+                id: progressColumn
+                anchors { fill: parent; leftMargin: 16; rightMargin: 16; topMargin: 10; bottomMargin: 10 }
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    WorkPill {
+                        objectName: "courierProgressPill"
+                        Layout.preferredHeight: 22
+                        working: root.stripped
+                        level: "info"
+                        label: root.action.name === "browse" ? qsTr("Browsing") : root.action.name === "test" ? qsTr("Testing")
+                               : root.action.name === "signin" ? qsTr("Signing in") : qsTr("Working")
+                    }
+                    Text {
+                        objectName: "courierProgressText"
+                        Layout.fillWidth: true
+                        text: root.action.text || qsTr("Starting…")
+                        color: theme.text
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        visible: root.actionProgress >= 0
+                        text: qsTr("%1 %").arg(Math.round(Math.max(0, root.actionProgress) * 100))
+                        color: theme.muted
+                        font.pixelSize: 12
+                        font.features: { "tnum": 1 }
+                    }
+                }
+                MediaProgressBar {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: 1
+                    value: Math.max(0, root.actionProgress)
+                    indeterminate: root.actionProgress <= 0
+                    Accessible.name: qsTr("Progress")
                 }
             }
         }
@@ -1678,7 +1796,7 @@ Rectangle {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             contentWidth: width
-            contentHeight: cards.implicitHeight + 18
+            contentHeight: cards.implicitHeight + 36
             visible: root.showSettings
             enabled: root.supported
             ScrollBar.vertical: MediaScrollBar {}
@@ -1687,52 +1805,40 @@ Rectangle {
             ColumnLayout {
                 id: cards
                 x: 18
-                width: view.width - 36
+                y: 18
+                width: Math.min(view.width - 36, 820)
                 spacing: 14
 
-                // The same banner MediaFlo's inspector uses: a tinted strip with a colored edge.
-                Rectangle {
-                    id: banner
+                ActionButton {
+                    objectName: "backButton"
+                    text: root.transfersPage ? qsTr("Back to the transfers") : qsTr("Back to the server")
+                    iconName: "undo"
+                    onClicked: root.showSettings = false
+                }
+
+                // Whether applied files go to this server, as MediaFlo marks states: a pill, then what to do.
+                ColumnLayout {
                     objectName: "courierBanner"
                     Layout.fillWidth: true
-                    readonly property color tint: !root.supported ? root.badColor : root.selectedForUpload ? root.remoteColor : root.mutedColor
-                    implicitHeight: bannerBody.implicitHeight + 18
-                    radius: 9 * root.cornerScale
-                    color: Qt.rgba(tint.r, tint.g, tint.b, 0.14)
-                    border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.34)
-                    Rectangle { width: 4; height: parent.height; radius: 2; color: banner.tint }
-                    ColumnLayout {
-                        id: bannerBody
-                        x: 16
-                        width: parent.width - 26
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 3
-                        Text {
-                            Layout.fillWidth: true
-                            text: !root.supported ? qsTr("Update MediaFlo to use these Courier settings")
-                                  : root.selectedForUpload ? qsTr("Applied files upload to this server")
-                                  : qsTr("Not in use yet")
-                            color: root.textColor
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                            wrapMode: Text.WordWrap
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: !root.supported ? qsTr("Update MediaFlo to upload files with Courier.")
-                                  : root.selectedForUpload ? qsTr("To keep files on this computer instead, click the SFTP target beside Upload to in MediaFlo's main window and pick This computer.")
-                                  : qsTr("Click the target beside Move to in MediaFlo's main window and pick the SFTP server.")
-                            color: root.mutedColor
-                            font.pixelSize: 12
-                            wrapMode: Text.WordWrap
-                        }
+                    spacing: 6
+                    StatusPill {
+                        objectName: "courierBannerPill"
+                        level: !root.supported ? "bad" : root.selectedForUpload ? "remote" : "muted"
+                        label: !root.supported ? qsTr("Needs a newer MediaFlo")
+                               : root.selectedForUpload ? qsTr("Applied files upload to this server")
+                               : qsTr("Not in use yet")
+                    }
+                    Hint {
+                        text: !root.supported ? qsTr("Update MediaFlo to upload files with Courier.")
+                              : root.selectedForUpload ? qsTr("To keep files on this computer instead, click the SFTP target beside Upload to in MediaFlo's main window and pick This computer.")
+                              : qsTr("Click the target beside Move to in MediaFlo's main window and pick the SFTP server.")
                     }
                 }
 
                 Card {
                     visible: root.multipleConnections
                     title: qsTr("Connections")
-                    description: qsTr("Save named SFTP connections and choose which ones appear in MediaFlo’s Move To menu.")
+                    description: qsTr("Save named SFTP connections and choose which ones appear in MediaFlo's Move to menu.")
                     FormSelect {
                         id: connectionPicker
                         Layout.fillWidth: true
@@ -1778,7 +1884,7 @@ Rectangle {
                     }
                     FormSwitch {
                         id: showInMoveTo
-                        text: qsTr("Show in MediaFlo’s Move To menu")
+                        text: qsTr("Show in MediaFlo's Move to menu")
                         onToggled: root.dirty = true
                     }
                     Popup {
@@ -1791,20 +1897,20 @@ Rectangle {
                         focus: true
                         padding: 18
                         background: Rectangle {
-                            radius: 10 * root.cornerScale
-                            color: root.panelColor
-                            border.color: root.borderColor
+                            radius: 10 * theme.corner
+                            color: theme.panel
+                            border.color: theme.border
                         }
                         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.35) }
                         contentItem: ColumnLayout {
                             spacing: 10
                             RowLayout {
                                 spacing: 10
-                                Glyph { iconName: "trash"; ink: root.badColor }
+                                Glyph { iconName: "trash"; ink: theme.bad }
                                 Text {
                                     Layout.fillWidth: true
                                     text: qsTr("Remove “%1”?").arg(connectionName.text.trim() || hostField.text.trim() || qsTr("this connection"))
-                                    color: root.textColor
+                                    color: theme.text
                                     font.pixelSize: 15
                                     font.weight: Font.DemiBold
                                     elide: Text.ElideRight
@@ -1813,7 +1919,7 @@ Rectangle {
                             Text {
                                 Layout.fillWidth: true
                                 text: qsTr("This removes the saved connection and its password or passphrase. Files already on the server, and transfers in the queue, are not touched.")
-                                color: root.mutedColor
+                                color: theme.muted
                                 font.pixelSize: 12
                                 lineHeight: 1.15
                                 wrapMode: Text.WordWrap
@@ -1900,6 +2006,17 @@ Rectangle {
                                 }
                             }
                         }
+                    }
+                    ActionButton {
+                        objectName: "forgetKeyButton"
+                        text: qsTr("Forget server key")
+                        iconName: "trash"
+                        danger: true
+                        enabled: root.supported && !root.actionRunning
+                        onClicked: root.runAction("forget", "")
+                    }
+                    Hint {
+                        text: qsTr("Use this only when you know the server's key changed, such as after reinstalling it.")
                     }
                 }
 
@@ -2001,7 +2118,7 @@ Rectangle {
                     }
                     Hint {
                         visible: root.supported && job.secretsAvailable === false
-                        color: root.warnColor
+                        color: theme.warning
                         text: qsTr("No system keyring is available, so passwords can't be saved. Courier asks for them at each upload, and Automation can't upload.")
                     }
                 }
@@ -2070,14 +2187,20 @@ Rectangle {
                         id: overwriteDownloadsSwitch
                         objectName: "overwriteDownloads"
                         Layout.fillWidth: true
-                        text: qsTr("Replace files already on this computer when downloading")
+                        text: qsTr("Replace files when downloading")
                         onToggled: root.dirty = true
+                    }
+                    Hint {
+                        text: qsTr("Off keeps a file that is already on this computer.")
                     }
                     FormSwitch {
                         id: replaceSwitch
                         Layout.fillWidth: true
-                        text: qsTr("When a downloaded file is uploaded again, replace the original on the server")
+                        text: qsTr("Replace the original on the server")
                         onToggled: root.dirty = true
+                    }
+                    Hint {
+                        text: qsTr("When a downloaded file is uploaded again, it takes the place of the original.")
                     }
                     FormSwitch {
                         id: removeDownloadedSwitch
@@ -2108,7 +2231,7 @@ Rectangle {
                     Hint {
                         id: appProblem
                         visible: text !== ""
-                        color: root.warnColor
+                        color: theme.warning
                     }
                 }
             }
@@ -2120,17 +2243,20 @@ Rectangle {
             visible: root.browsing && !root.showTransfers
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: 10
             Layout.leftMargin: 18
             Layout.rightMargin: 18
             Layout.bottomMargin: 14
             spacing: 10
-            RowLayout {
+            FitRow {
+                id: browseBar
                 Layout.fillWidth: true
+                reserve: 120
                 spacing: 8
                 FormSelect {
                     objectName: "browseConnection"
                     visible: root.multipleConnections && root.connections.length > 1
-                    Layout.preferredWidth: 180
+                    Layout.preferredWidth: Math.min(180, browseBar.width / 3)
                     model: root.connections
                     textRole: "profileName"
                     valueRole: "profileId"
@@ -2146,6 +2272,7 @@ Rectangle {
                     visible: !root.splitLocal
                     text: qsTr("Up")
                     iconName: "up"
+                    roomy: browseBar.roomy
                     enabled: !!root.listing && root.listing.path !== "/" && !root.actionRunning
                     onClicked: root.browseTo(root.parentPath(root.listing.path))
                 }
@@ -2180,20 +2307,20 @@ Rectangle {
                                     visible: crumb.index > 1
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "›"
-                                    color: root.mutedColor
+                                    color: theme.muted
                                     font.pixelSize: 13
                                 }
                                 Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: crumbText.implicitWidth + 12
                                     height: 26
-                                    radius: 6 * root.cornerScale
-                                    color: crumbMouse.containsMouse && !crumb.last ? root.raisedColor : "transparent"
+                                    radius: 6 * theme.corner
+                                    color: crumbMouse.containsMouse && !crumb.last ? theme.raised : "transparent"
                                     Text {
                                         id: crumbText
                                         anchors.centerIn: parent
                                         text: crumb.modelData.name
-                                        color: crumb.last ? root.textColor : root.mutedColor
+                                        color: crumb.last ? theme.text : theme.muted
                                         font.pixelSize: 13
                                         font.weight: crumb.last ? Font.DemiBold : Font.Normal
                                     }
@@ -2215,6 +2342,7 @@ Rectangle {
                     visible: root.canSplit
                     text: qsTr("This computer")
                     iconName: root.splitLocal ? "collapse" : "expand"
+                    roomy: browseBar.roomy
                     tip: root.splitLocal ? qsTr("Hide the files on this computer") : qsTr("Show the files on this computer beside the server's")
                     Accessible.description: root.splitLocal ? qsTr("Shown") : qsTr("Hidden")
                     onClicked: root.setSplitLocal(!root.splitLocal)
@@ -2232,7 +2360,11 @@ Rectangle {
                     }
                 }
                 ActionButton {
+                    objectName: "refreshButton"
                     text: qsTr("Refresh")
+                    iconName: "refresh"
+                    roomy: browseBar.roomy
+                    tip: qsTr("Look at this folder again (F5)")
                     enabled: !root.actionRunning
                     onClicked: root.browseTo(root.listing ? root.listing.path : "")
                 }
@@ -2275,9 +2407,9 @@ Rectangle {
                     // Placed by the SplitPane when MediaFlo has one; these are for older MediaFlo.
                     width: root.splitLocal ? Math.round((browsePanes.width - 10) / 2) : browsePanes.width
                     height: browsePanes.height
-                    radius: 12 * root.cornerScale
-                    color: root.panelColor
-                    border.color: root.paneHover && root.paneHover.side === "server" ? root.accentColor : root.borderColor
+                    radius: 12 * theme.corner
+                    color: theme.panel
+                    border.color: root.paneHover && root.paneHover.side === "server" ? theme.accent : theme.border
                     border.width: root.paneHover && root.paneHover.side === "server" ? 2 : 1
                     clip: true
                     RowLayout {
@@ -2305,7 +2437,7 @@ Rectangle {
                             Text {
                                 Layout.fillWidth: true
                                 text: root.browseServerName
-                                color: root.textColor
+                                color: theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
                                 elide: Text.ElideRight
@@ -2314,8 +2446,8 @@ Rectangle {
                                 objectName: "serverPath"
                                 Layout.fillWidth: true
                                 text: root.listing ? root.listing.path : ""
-                                color: root.mutedColor
-                                font.pixelSize: 11
+                                color: theme.muted
+                                font.pixelSize: 12
                                 elide: Text.ElideLeft
                             }
                         }
@@ -2353,13 +2485,13 @@ Rectangle {
                             required property var modelData
                             required property int index
                             border.width: ListView.isCurrentItem && files.activeFocus ? 1 : 0
-                            border.color: root.accentColor
+                            border.color: theme.accent
                             width: ListView.view.width - (files.contentHeight > files.height ? 22 : 0)
                             height: 34
-                            radius: 7 * root.cornerScale
+                            radius: 7 * theme.corner
                             color: root.paneHover && root.paneHover.side === "server" && root.paneHover.index === index ? root.dropRowColor
-                                   : root.picked[root.childPath(modelData.name)] ? root.selectedColor
-                                   : rowMouse.containsMouse ? root.raisedColor : "transparent"
+                                   : root.picked[root.childPath(modelData.name)] ? theme.selected
+                                   : rowMouse.containsMouse ? theme.raised : "transparent"
                             Accessible.role: Accessible.ListItem
                             Accessible.name: modelData.name
                             RowLayout {
@@ -2367,46 +2499,29 @@ Rectangle {
                                 anchors.leftMargin: 10
                                 anchors.rightMargin: 12
                                 spacing: 10
-                                CheckBox {
+                                RowCheck {
                                     objectName: "pick_" + row.modelData.name
                                     visible: root.canDownload
-                                    padding: 0
                                     checked: !!root.picked[root.childPath(row.modelData.name)]
                                     enabled: !root.actionRunning
                                     Accessible.name: qsTr("Select %1").arg(row.modelData.name)
                                     onClicked: root.togglePick(row.modelData.name)
-                                    indicator: Rectangle {
-                                        implicitWidth: 18
-                                        implicitHeight: 18
-                                        radius: 4 * root.cornerScale
-                                        color: parent.checked ? root.accentColor : "transparent"
-                                        border.color: parent.checked ? root.accentColor : root.borderColor
-                                        border.width: 1.5
-                                        Glyph {
-                                            anchors.centerIn: parent
-                                            width: 12
-                                            height: 12
-                                            visible: parent.parent.checked && drawing !== ""
-                                            iconName: "check"
-                                            ink: root.accentTextColor
-                                        }
-                                    }
                                 }
                                 Glyph {
                                     iconName: row.modelData.folder ? "folder" : "file"
-                                    ink: row.modelData.folder ? root.remoteColor : root.mutedColor
+                                    ink: row.modelData.folder ? theme.remote : theme.muted
                                 }
                                 Text {
                                     Layout.fillWidth: true
                                     text: row.modelData.name
-                                    color: root.textColor
+                                    color: theme.text
                                     font.pixelSize: 13
                                     elide: Text.ElideMiddle
                                 }
                                 Text {
                                     visible: !row.modelData.folder
                                     text: root.humanSize(row.modelData.size)
-                                    color: root.mutedColor
+                                    color: theme.muted
                                     font.pixelSize: 12
                                 }
                                 Text {
@@ -2414,7 +2529,7 @@ Rectangle {
                                     Layout.preferredWidth: 130
                                     horizontalAlignment: Text.AlignRight
                                     text: new Date(row.modelData.modified * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)
-                                    color: root.mutedColor
+                                    color: theme.muted
                                     font.pixelSize: 12
                                 }
                             }
@@ -2457,12 +2572,18 @@ Rectangle {
                     ZeroState {
                         id: folderEmpty
                         objectName: "courierFolderEmpty"
-                        visible: !root.browseRunning && (!root.canBrowse || root.browseError !== "" || (!!root.listing && root.entries.length === 0))
+                        readonly property bool reading: root.browseRunning && root.entries.length === 0
+                        visible: reading || (!root.browseRunning && (!root.canBrowse || root.browseError !== "" || (!!root.listing && root.entries.length === 0)))
+                        busy: reading
                         iconName: !root.canBrowse ? "settings" : root.browseError !== "" ? "warning" : "folder"
-                        title: !root.canBrowse ? qsTr("No server yet") : root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
-                        titleColor: root.browseError !== "" && root.canBrowse ? root.badColor : root.textColor
-                        hint: !root.canBrowse ? qsTr("Add your server and user name in Settings, then save.")
+                        title: reading ? qsTr("Reading the folder\u2026")
+                               : !root.canBrowse ? qsTr("No server yet") : root.browseError !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
+                        hint: reading ? ""
+                              : !root.canBrowse ? qsTr("Add your server and user name in Settings, then save.")
                               : root.browseError !== "" ? root.browseError : root.canDropUpload ? qsTr("Drop files here to upload them to this folder.") : ""
+                        actionText: reading ? "" : !root.canBrowse ? qsTr("Open settings") : root.browseError !== "" ? qsTr("Try again") : ""
+                        actionIcon: !root.canBrowse ? "settings" : "refresh"
+                        onActivated: !root.canBrowse ? root.showSettings = true : root.browseTo(root.listing ? root.listing.path : "")
                     }
                 }
                 // This computer: upload what is picked here to the server folder, or download what is picked there here.
@@ -2473,9 +2594,9 @@ Rectangle {
                     x: serverPane.width + 10
                     width: Math.max(0, browsePanes.width - x)
                     height: browsePanes.height
-                    radius: 12 * root.cornerScale
-                    color: root.panelColor
-                    border.color: root.paneHover && root.paneHover.side === "local" ? root.accentColor : root.borderColor
+                    radius: 12 * theme.corner
+                    color: theme.panel
+                    border.color: root.paneHover && root.paneHover.side === "local" ? theme.accent : theme.border
                     border.width: root.paneHover && root.paneHover.side === "local" ? 2 : 1
                     clip: true
                     ColumnLayout {
@@ -2499,7 +2620,7 @@ Rectangle {
                                 spacing: 0
                                 Text {
                                     text: qsTr("This computer")
-                                    color: root.textColor
+                                    color: theme.text
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
                                 }
@@ -2507,8 +2628,8 @@ Rectangle {
                                     objectName: "localPath"
                                     Layout.fillWidth: true
                                     text: root.localListing ? root.localListing.path : ""
-                                    color: root.mutedColor
-                                    font.pixelSize: 11
+                                    color: theme.muted
+                                    font.pixelSize: 12
                                     elide: Text.ElideLeft
                                 }
                             }
@@ -2539,13 +2660,13 @@ Rectangle {
                                 required property var modelData
                                 required property int index
                                 border.width: ListView.isCurrentItem && localFiles.activeFocus ? 1 : 0
-                                border.color: root.accentColor
+                                border.color: theme.accent
                                 width: ListView.view.width - (localFiles.contentHeight > localFiles.height ? 22 : 0)
                                 height: 34
-                                radius: 7 * root.cornerScale
+                                radius: 7 * theme.corner
                                 color: root.paneHover && root.paneHover.side === "local" && root.paneHover.index === index ? root.dropRowColor
-                                       : root.localPicked[modelData.path] ? root.selectedColor
-                                       : localMouse.containsMouse ? root.raisedColor : "transparent"
+                                       : root.localPicked[modelData.path] ? theme.selected
+                                       : localMouse.containsMouse ? theme.raised : "transparent"
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: modelData.name
                                 RowLayout {
@@ -2553,44 +2674,27 @@ Rectangle {
                                     anchors.leftMargin: 10
                                     anchors.rightMargin: 12
                                     spacing: 10
-                                    CheckBox {
+                                    RowCheck {
                                         objectName: "localPick_" + localRow.modelData.name
-                                        padding: 0
                                         checked: !!root.localPicked[localRow.modelData.path]
                                         Accessible.name: qsTr("Select %1").arg(localRow.modelData.name)
                                         onClicked: root.toggleLocalPick(localRow.modelData.path)
-                                        indicator: Rectangle {
-                                            implicitWidth: 18
-                                            implicitHeight: 18
-                                            radius: 4 * root.cornerScale
-                                            color: parent.checked ? root.accentColor : "transparent"
-                                            border.color: parent.checked ? root.accentColor : root.borderColor
-                                            border.width: 1.5
-                                            Glyph {
-                                                anchors.centerIn: parent
-                                                width: 12
-                                                height: 12
-                                                visible: parent.parent.checked && drawing !== ""
-                                                iconName: "check"
-                                                ink: root.accentTextColor
-                                            }
-                                        }
                                     }
                                     Glyph {
                                         iconName: localRow.modelData.folder ? "folder" : "file"
-                                        ink: localRow.modelData.folder ? root.accentColor : root.mutedColor
+                                        ink: localRow.modelData.folder ? theme.accent : theme.muted
                                     }
                                     Text {
                                         Layout.fillWidth: true
                                         text: localRow.modelData.name
-                                        color: root.textColor
+                                        color: theme.text
                                         font.pixelSize: 13
                                         elide: Text.ElideMiddle
                                     }
                                     Text {
                                         visible: !localRow.modelData.folder
                                         text: root.humanSize(localRow.modelData.size)
-                                        color: root.mutedColor
+                                        color: theme.muted
                                         font.pixelSize: 12
                                     }
                                 }
@@ -2626,7 +2730,6 @@ Rectangle {
                                 visible: !!root.localListing && (root.localListing.error !== "" || root.localEntries.length === 0)
                                 iconName: root.localListing && root.localListing.error !== "" ? "warning" : "folder"
                                 title: root.localListing && root.localListing.error !== "" ? qsTr("Couldn't open this folder") : qsTr("This folder is empty")
-                                titleColor: root.localListing && root.localListing.error !== "" ? root.badColor : root.textColor
                                 hint: root.localListing ? root.localListing.error : ""
                             }
                         }
@@ -2668,70 +2771,79 @@ Rectangle {
                 readonly property int failed: info ? Object.keys(info.errors || {}).length : 0
                 visible: !!info
                 Layout.fillWidth: true
-                implicitHeight: summaryRow.implicitHeight + 24
-                radius: 12 * root.cornerScale
-                color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.08)
-                border.color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.35)
-                RowLayout {
-                    id: summaryRow
+                implicitHeight: summaryColumn.implicitHeight + 24
+                radius: 12 * theme.corner
+                color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.08)
+                border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
+                ColumnLayout {
+                    id: summaryColumn
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 12
-                    Glyph {
-                        iconName: "import"
-                        ink: root.accentColor
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 2
-                    }
-                    ColumnLayout {
+                    spacing: 10
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 3
-                        Text {
-                            objectName: "downloadSummaryTotal"
-                            Layout.fillWidth: true
-                            text: !summaryCard.info ? ""
-                                  : summaryCard.info.files === 0 ? qsTr("Nothing to download")
-                                  : (summaryCard.info.files === 1 ? qsTr("1 file · %1").arg(root.humanSize(summaryCard.info.bytes)) : qsTr("%1 files · %2").arg(summaryCard.info.files.toLocaleString(Qt.locale(), "f", 0)).arg(root.humanSize(summaryCard.info.bytes)))
-                            color: root.textColor
-                            font.pixelSize: 15
-                            font.weight: Font.DemiBold
+                        spacing: 12
+                        Glyph {
+                            iconName: "import"
+                            ink: theme.accent
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
                         }
-                        Text {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: !summaryCard.info ? ""
-                                  : summaryCard.info.files === 0 ? qsTr("The folders picked are empty.")
-                                  : (summaryCard.info.picked === 1 && summaryCard.info.files === 1 ? qsTr("To %1").arg(summaryCard.info.folder)
-                                     : summaryCard.info.picked === 1 ? qsTr("Everything in the selected folder, to %1").arg(summaryCard.info.folder)
-                                     : qsTr("From %1 selected items, folders included, to %2").arg(summaryCard.info.picked).arg(summaryCard.info.folder))
-                                    + (summaryCard.info.free >= 0 ? " · " + qsTr("%1 free there").arg(root.humanSize(summaryCard.info.free)) : "")
-                            color: root.mutedColor
-                            font.pixelSize: 12
-                            wrapMode: Text.WordWrap
+                            spacing: 3
+                            Text {
+                                objectName: "downloadSummaryTotal"
+                                Layout.fillWidth: true
+                                text: !summaryCard.info ? ""
+                                      : summaryCard.info.files === 0 ? qsTr("Nothing to download") : qsTr("Ready to download")
+                                color: theme.text
+                                font.pixelSize: 15
+                                font.weight: Font.DemiBold
+                            }
+                            Hint {
+                                text: !summaryCard.info ? ""
+                                      : summaryCard.info.files === 0 ? qsTr("The folders picked are empty.")
+                                      : summaryCard.info.picked === 1 && summaryCard.info.files === 1 ? ""
+                                      : summaryCard.info.picked === 1 ? qsTr("Everything in the selected folder")
+                                      : qsTr("From %1 selected items, folders included").arg(summaryCard.info.picked)
+                                visible: text !== ""
+                            }
                         }
-                        Text {
-                            Layout.fillWidth: true
-                            visible: summaryCard.tight || summaryCard.failed > 0
-                            text: (summaryCard.tight ? qsTr("There isn't enough free space for all of it.") : "")
-                                  + (summaryCard.tight && summaryCard.failed > 0 ? " " : "")
-                                  + (summaryCard.failed > 0 ? (summaryCard.failed === 1 ? qsTr("1 item could not be opened and is left out.") : qsTr("%1 items could not be opened and are left out.").arg(summaryCard.failed)) : "")
-                            color: root.warnColor
-                            font.pixelSize: 12
-                            wrapMode: Text.WordWrap
+                        ActionButton {
+                            Layout.alignment: Qt.AlignVCenter
+                            text: qsTr("Cancel")
+                            iconName: "remove"
+                            onClicked: root.downloadSummary = null
+                        }
+                        ActionButton {
+                            objectName: "confirmDownload"
+                            Layout.alignment: Qt.AlignVCenter
+                            text: qsTr("Download")
+                            iconName: "import"
+                            primary: true
+                            enabled: !!summaryCard.info && summaryCard.info.files > 0 && !root.actionRunning
+                            onClicked: root.downloadPicked()
                         }
                     }
-                    ActionButton {
-                        Layout.alignment: Qt.AlignVCenter
-                        text: qsTr("Cancel")
-                        onClicked: root.downloadSummary = null
+                    FactGrid {
+                        objectName: "downloadFacts"
+                        visible: !!summaryCard.info && summaryCard.info.files > 0
+                        facts: !summaryCard.info ? [] : [
+                            { key: "files", label: qsTr("Files"), value: summaryCard.info.files.toLocaleString(Qt.locale(), "f", 0) },
+                            { key: "size", label: qsTr("Size"), value: root.humanSize(summaryCard.info.bytes) },
+                            { key: "folder", label: qsTr("Destination"), value: summaryCard.info.folder, tip: summaryCard.info.folder },
+                            { key: "free", label: qsTr("Free space"), value: summaryCard.info.free >= 0 ? root.humanSize(summaryCard.info.free) : "",
+                              badge: summaryCard.tight ? qsTr("Not enough") : "", badgeLevel: "warning",
+                              tip: summaryCard.tight ? qsTr("There isn't enough free space for all of it.") : "" }
+                        ]
                     }
-                    ActionButton {
-                        objectName: "confirmDownload"
-                        Layout.alignment: Qt.AlignVCenter
-                        text: qsTr("Download")
-                        iconName: "import"
-                        primary: true
-                        enabled: !!summaryCard.info && summaryCard.info.files > 0 && !root.actionRunning
-                        onClicked: root.downloadPicked()
+                    Hint {
+                        visible: summaryCard.tight || summaryCard.failed > 0
+                        color: theme.warning
+                        text: (summaryCard.tight ? qsTr("There isn't enough free space for all of it.") : "")
+                              + (summaryCard.tight && summaryCard.failed > 0 ? " " : "")
+                              + (summaryCard.failed > 0 ? (summaryCard.failed === 1 ? qsTr("1 item could not be opened and is left out.") : qsTr("%1 items could not be opened and are left out.").arg(summaryCard.failed)) : "")
                     }
                 }
             }
@@ -2743,12 +2855,15 @@ Rectangle {
             visible: root.showTransfers
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: 10
             Layout.leftMargin: 18
             Layout.rightMargin: 18
             Layout.bottomMargin: 14
             spacing: 10
-            RowLayout {
+            FitRow {
+                id: transfersBar
                 Layout.fillWidth: true
+                reserve: 140
                 spacing: 8
                 Text {
                     Layout.fillWidth: true
@@ -2759,7 +2874,7 @@ Rectangle {
                              (root.transferCounts.paused || 0) > 0 ? qsTr("%n paused", "", root.transferCounts.paused) : "",
                              (root.transferCounts.failed || 0) > 0 ? qsTr("%n failed", "", root.transferCounts.failed) : "",
                              root.transferState.speed].filter(part => part !== "").join(" · ")
-                    color: root.mutedColor
+                    color: theme.muted
                     font.pixelSize: 12
                     elide: Text.ElideRight
                 }
@@ -2768,6 +2883,7 @@ Rectangle {
                     visible: historyPanel.available
                     text: root.showHistory ? qsTr("Queue") : qsTr("History")
                     iconName: root.showHistory ? "import" : "history"
+                    roomy: transfersBar.roomy
                     tip: root.showHistory ? qsTr("Show the transfers in the queue") : qsTr("Show transfers that have finished, failed or been cancelled")
                     onClicked: root.showHistory = !root.showHistory
                 }
@@ -2775,6 +2891,7 @@ Rectangle {
                     visible: !root.showHistory
                     text: qsTr("Pause all")
                     iconName: "pause"
+                    roomy: transfersBar.roomy
                     enabled: root.activeTransfers > 0
                     onClicked: root.control("pause")
                 }
@@ -2782,12 +2899,15 @@ Rectangle {
                     visible: !root.showHistory
                     text: qsTr("Resume all")
                     iconName: "play"
+                    roomy: transfersBar.roomy
                     enabled: (root.transferCounts.paused || 0) + (root.transferCounts.failed || 0) > 0
                     onClicked: root.control("resume")
                 }
                 ActionButton {
                     visible: !root.showHistory
                     text: qsTr("Cancel all")
+                    iconName: "stop"
+                    roomy: transfersBar.roomy
                     danger: true
                     enabled: root.unfinishedTransfers > 0
                     onClicked: root.control("cancel")
@@ -2798,19 +2918,19 @@ Rectangle {
                 visible: root.transferState.signIn !== ""
                 Layout.fillWidth: true
                 implicitHeight: signInRow.implicitHeight + 20
-                radius: 10 * root.cornerScale
-                color: Qt.rgba(root.warnColor.r, root.warnColor.g, root.warnColor.b, 0.12)
-                border.color: Qt.rgba(root.warnColor.r, root.warnColor.g, root.warnColor.b, 0.5)
+                radius: 10 * theme.corner
+                color: Qt.rgba(theme.warning.r, theme.warning.g, theme.warning.b, 0.12)
+                border.color: Qt.rgba(theme.warning.r, theme.warning.g, theme.warning.b, 0.5)
                 RowLayout {
                     id: signInRow
                     anchors.fill: parent
                     anchors.margins: 10
                     spacing: 10
-                    Glyph { iconName: "warning"; ink: root.warnColor }
+                    Glyph { iconName: "warning"; ink: theme.warning }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("Courier could not sign in on its own: %1").arg(root.transferState.signIn)
-                        color: root.textColor
+                        color: theme.text
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
                     }
@@ -2831,9 +2951,9 @@ Rectangle {
                 visible: root.showHistory && available
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 12 * root.cornerScale
-                color: root.panelColor
-                border.color: root.borderColor
+                radius: 12 * theme.corner
+                color: theme.panel
+                border.color: theme.border
                 clip: true
                 Component.onCompleted: {
                     try {
@@ -2855,8 +2975,8 @@ Rectangle {
                         property var entry: ({})
                         property int entryIndex: -1
                         implicitHeight: Math.max(50, historyBody.implicitHeight + 14)
-                        radius: 7 * root.cornerScale
-                        color: rowMouse.containsMouse ? root.raisedColor : "transparent"
+                        radius: 7 * theme.corner
+                        color: rowMouse.containsMouse ? theme.raised : "transparent"
                         Accessible.role: Accessible.ListItem
                         Accessible.name: (entry.name || "") + ", " + root.stateText(entry.state)
                         MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true }
@@ -2867,7 +2987,7 @@ Rectangle {
                             spacing: 10
                             Glyph {
                                 iconName: row.entry.kind === "upload" ? "export" : "import"
-                                ink: row.entry.kind === "upload" ? root.remoteColor : root.accentColor
+                                ink: row.entry.kind === "upload" ? theme.remote : theme.accent
                             }
                             ColumnLayout {
                                 id: historyBody
@@ -2879,19 +2999,20 @@ Rectangle {
                                     Text {
                                         Layout.fillWidth: true
                                         text: row.entry.name || ""
-                                        color: root.textColor
+                                        color: theme.text
                                         font.pixelSize: 13
                                         font.weight: Font.Medium
                                         elide: Text.ElideMiddle
                                     }
-                                    StatePill {
+                                    StatusPill {
+                                        Layout.preferredHeight: 20
                                         label: root.stateText(row.entry.state)
-                                        tone: root.stateColor(row.entry.state)
+                                        level: root.stateLevel(row.entry.state)
                                     }
                                     Text {
                                         text: historyPanel.list ? historyPanel.list.timeText(row.entry) : ""
-                                        color: root.mutedColor
-                                        font.pixelSize: 11
+                                        color: theme.muted
+                                        font.pixelSize: 12
                                     }
                                 }
                                 Text {
@@ -2899,8 +3020,8 @@ Rectangle {
                                     text: row.entry.state === "failed" ? row.entry.error
                                           : [row.entry.kind === "upload" ? row.entry.remote : row.entry.local,
                                              row.entry.size > 0 ? root.humanSize(row.entry.size) : ""].filter(part => !!part).join(" · ")
-                                    color: row.entry.state === "failed" ? root.badColor : root.mutedColor
-                                    font.pixelSize: 11
+                                    color: row.entry.state === "failed" ? theme.bad : theme.muted
+                                    font.pixelSize: 12
                                     elide: Text.ElideMiddle
                                 }
                             }
@@ -2912,9 +3033,9 @@ Rectangle {
                 visible: !root.showHistory || !historyPanel.available
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 12 * root.cornerScale
-                color: root.panelColor
-                border.color: root.borderColor
+                radius: 12 * theme.corner
+                color: theme.panel
+                border.color: theme.border
                 clip: true
                 ListView {
                     id: transferList
@@ -2970,9 +3091,9 @@ Rectangle {
                         readonly property bool open: stoppable || resumable
                         width: ListView.view.width - (transferList.contentHeight > transferList.height ? 22 : 0)
                         height: Math.max(58, transferBody.implicitHeight + 16)
-                        radius: 7 * root.cornerScale
-                        color: ListView.isCurrentItem && transferList.activeFocus ? root.selectedColor
-                               : transferMouse.containsMouse ? root.raisedColor : "transparent"
+                        radius: 7 * theme.corner
+                        color: ListView.isCurrentItem && transferList.activeFocus ? theme.selected
+                               : transferMouse.containsMouse ? theme.raised : "transparent"
                         Accessible.role: Accessible.ListItem
                         Accessible.name: modelData.name + ", " + root.stateText(modelData.state)
                         MouseArea {
@@ -2994,7 +3115,7 @@ Rectangle {
                             spacing: 10
                             Glyph {
                                 iconName: transfer.modelData.kind === "upload" ? "export" : "import"
-                                ink: transfer.modelData.kind === "upload" ? root.remoteColor : root.accentColor
+                                ink: transfer.modelData.kind === "upload" ? theme.remote : theme.accent
                                 ToolTip.visible: kindMouse.containsMouse
                                 ToolTip.text: transfer.modelData.kind === "upload" ? qsTr("Upload") : qsTr("Download")
                                 MouseArea { id: kindMouse; anchors.fill: parent; hoverEnabled: true }
@@ -3009,14 +3130,16 @@ Rectangle {
                                     Text {
                                         Layout.fillWidth: true
                                         text: transfer.modelData.name
-                                        color: root.textColor
+                                        color: theme.text
                                         font.pixelSize: 13
                                         font.weight: Font.Medium
                                         elide: Text.ElideMiddle
                                     }
-                                    StatePill {
+                                    WorkPill {
+                                        Layout.preferredHeight: 20
+                                        working: transfer.modelData.state === "running"
                                         label: root.stateText(transfer.modelData.state)
-                                        tone: root.stateColor(transfer.modelData.state)
+                                        level: root.stateLevel(transfer.modelData.state)
                                     }
                                 }
                                 MediaProgressBar {
@@ -3028,8 +3151,8 @@ Rectangle {
                                 Text {
                                     Layout.fillWidth: true
                                     text: root.transferText(transfer.modelData) || (transfer.modelData.kind === "upload" ? transfer.modelData.remote : transfer.modelData.local)
-                                    color: transfer.modelData.state === "failed" ? root.badColor : root.mutedColor
-                                    font.pixelSize: 11
+                                    color: transfer.modelData.state === "failed" ? theme.bad : theme.muted
+                                    font.pixelSize: 12
                                     wrapMode: transfer.modelData.state === "failed" ? Text.WordWrap : Text.NoWrap
                                     maximumLineCount: 2
                                     elide: transfer.modelData.state === "failed" ? Text.ElideRight : Text.ElideMiddle
@@ -3070,28 +3193,35 @@ Rectangle {
                     title: qsTr("No transfers")
                     hint: root.canDownload ? qsTr("Files MediaFlo uploads, and files you download from the server to process again, show here.")
                                            : qsTr("Files MediaFlo uploads show here.")
+                    actionText: qsTr("Browse the server")
+                    actionIcon: "folder"
+                    onActivated: {
+                        root.transfersPage = false
+                        root.browseIfIdle()
+                    }
                 }
             }
         }
 
-        // The footer bar of MediaFlo's Settings: status on the left, actions on the right.
+        // The footer bar: what Courier is doing or did last on the left, the page's actions on the right.
         Rectangle {
             id: footerBar
             Layout.fillWidth: true
-            implicitHeight: 58
-            color: root.windowColor
-            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: root.borderColor }
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 22
-                anchors.rightMargin: 22
+            implicitHeight: footerRow.implicitHeight + 20
+            color: theme.panel
+            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: theme.border }
+            FitRow {
+                id: footerRow
+                anchors { fill: parent; margins: 10; leftMargin: 16; rightMargin: 16 }
+                reserve: 160
                 spacing: 8
-                Rectangle {
+                WorkPill {
+                    objectName: "courierStatusPill"
                     visible: status.result || root.actionRunning
-                    Layout.preferredWidth: 8
-                    Layout.preferredHeight: 8
-                    radius: 4
-                    color: root.actionRunning ? root.accentColor : root.action.ok ? root.goodColor : root.badColor
+                    Layout.preferredHeight: 22
+                    working: root.actionRunning
+                    level: root.actionRunning ? "info" : root.action.ok ? "good" : "bad"
+                    label: root.actionRunning ? qsTr("Working") : root.action.ok ? qsTr("Done") : qsTr("Failed")
                 }
                 Text {
                     id: status
@@ -3107,26 +3237,33 @@ Rectangle {
                           : root.browsing ? place
                           : root.dirty ? qsTr("Save to keep your changes.")
                           : result ? root.action.text : root.notice
-                    color: result ? (root.action.ok ? root.goodColor : root.badColor) : root.actionRunning ? root.textColor : root.mutedColor
-                    font.pixelSize: result || root.actionRunning ? 12 : 11
+                    color: theme.muted
+                    font.pixelSize: 12
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
                 }
-                MediaProgressBar {
-                    visible: root.actionRunning
-                    indeterminate: true
-                    Layout.preferredWidth: 70
-                    Accessible.name: qsTr("Working")
+                Text {
+                    objectName: "courierPercent"
+                    visible: root.actionRunning && root.actionProgress >= 0
+                    text: qsTr("%1 %").arg(Math.round(root.actionProgress * 100))
+                    color: theme.muted
+                    font.pixelSize: 12
+                    font.features: { "tnum": 1 }
                 }
                 ActionButton {
-                    visible: root.browsing && root.browseRunning
+                    objectName: "cancelActionButton"
+                    visible: root.actionRunning && (root.showSettings || root.browseRunning)
                     text: qsTr("Cancel")
+                    iconName: "stop"
+                    roomy: footerRow.roomy
                     onClicked: root.host.cancelUploadAction()
                 }
                 ActionButton {
                     visible: root.browsing && !root.showTransfers && root.canDownload && root.entries.length > 0
                     text: root.pickedCount > 0 ? qsTr("Clear") : qsTr("Select all")
+                    iconName: root.pickedCount > 0 ? "clear" : "check"
+                    roomy: footerRow.roomy
                     enabled: !root.actionRunning
                     onClicked: root.pickedCount > 0 ? root.picked = ({}) : root.pickAll()
                 }
@@ -3135,6 +3272,7 @@ Rectangle {
                     visible: root.browsing && !root.showTransfers && root.canDownload
                     text: root.pickedCount > 0 ? qsTr("Download (%1)").arg(root.pickedCount) : qsTr("Download")
                     iconName: "import"
+                    roomy: footerRow.roomy
                     tip: qsTr("Download the selected files and folders to process them again in MediaFlo")
                     enabled: root.pickedCount > 0 && !root.actionRunning && !root.downloadSummary
                     onClicked: root.measurePicked()
@@ -3144,6 +3282,7 @@ Rectangle {
                     visible: root.showTransfers && root.showHistory && historyPanel.available
                     text: qsTr("Clear history")
                     iconName: "trash"
+                    roomy: footerRow.roomy
                     enabled: root.transferHistory.length > 0
                     onClicked: root.control("clearHistory")
                 }
@@ -3151,6 +3290,7 @@ Rectangle {
                     visible: root.showTransfers && !(root.showHistory && historyPanel.available)
                     text: qsTr("Clear finished")
                     iconName: "trash"
+                    roomy: footerRow.roomy
                     enabled: root.finishedTransfers > 0
                     onClicked: root.control("clear")
                 }
@@ -3159,6 +3299,7 @@ Rectangle {
                     visible: root.browsing && !root.showTransfers
                     text: qsTr("Upload here")
                     iconName: "check"
+                    roomy: footerRow.roomy
                     primary: true
                     tip: root.listing ? qsTr("Send uploads to %1").arg(root.listing.path) : ""
                     enabled: !!root.listing && !root.actionRunning && root.listing.path !== root.listing.root
@@ -3166,23 +3307,18 @@ Rectangle {
                 }
                 ActionButton {
                     visible: root.showSettings
-                    text: root.actionRunning ? qsTr("Cancel") : qsTr("Forget server key")
-                    danger: !root.actionRunning
-                    iconName: root.actionRunning ? "" : "trash"
-                    tip: root.actionRunning ? "" : qsTr("Use this only when you know the server's key changed, such as after reinstalling it.")
-                    enabled: root.supported
-                    onClicked: root.actionRunning ? root.host.cancelUploadAction() : root.runAction("forget", "")
-                }
-                ActionButton {
-                    visible: root.showSettings
                     text: qsTr("Test connection")
                     iconName: "bolt"
+                    roomy: footerRow.roomy
                     enabled: root.supported && !root.actionRunning
                     onClicked: root.runAction("test", qsTr("Testing the connection to %1").arg(hostField.text.trim()))
                 }
                 ActionButton {
+                    objectName: "saveButton"
                     visible: root.showSettings
                     text: qsTr("Save")
+                    iconName: "check"
+                    roomy: footerRow.roomy
                     primary: true
                     enabled: root.supported && !root.actionRunning
                     onClicked: root.save()
@@ -3212,7 +3348,7 @@ Rectangle {
             text: browseMenu.pickCount > 1 ? qsTr("Download %n items", "", browseMenu.pickCount) : qsTr("Download")
             iconName: "import"
             shortcutText: qsTr("Ctrl+D")
-            tip: qsTr("Download to %1 to process again in MediaFlo").arg(root.knownDownloadFolder() || qsTr("MediaFlo’s default folder"))
+            tip: qsTr("Download to %1 to process again in MediaFlo").arg(root.knownDownloadFolder() || qsTr("MediaFlo's default folder"))
             visible: root.canDownload
             height: visible ? implicitHeight : 0
             enabled: browseMenu.pickCount > 0 && !root.actionRunning
@@ -3256,7 +3392,7 @@ Rectangle {
             text: browseMenu.entry && browseMenu.entry.folder ? qsTr("Send uploads to this folder") : qsTr("Send uploads here")
             iconName: "export"
             readonly property string target: browseMenu.entry && browseMenu.entry.folder ? browseMenu.path : (root.listing ? root.listing.path : "")
-            tip: qsTr("Upload MediaFlo’s files to %1 from now on.").arg(target)
+            tip: qsTr("Upload MediaFlo's files to %1 from now on.").arg(target)
             enabled: target !== "" && target !== folderField.text.trim() && !root.actionRunning
             onTriggered: root.uploadTo(target)
         }
@@ -3327,9 +3463,9 @@ Rectangle {
         y: Math.min(root.paneDragAt.y + 14, root.height - height - 6)
         width: ghostRow.implicitWidth + 24
         height: ghostRow.implicitHeight + 14
-        radius: 8 * root.cornerScale
-        color: root.paneHover ? root.accentColor : root.raisedColor
-        border.color: root.paneHover ? root.accentColor : root.borderColor
+        radius: 8 * theme.corner
+        color: root.paneHover ? theme.accent : theme.raised
+        border.color: root.paneHover ? theme.accent : theme.border
         Row {
             id: ghostRow
             anchors.centerIn: parent
@@ -3337,13 +3473,13 @@ Rectangle {
             Glyph {
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: root.paneDrag && root.paneDrag.from === "local" ? "export" : "import"
-                ink: root.paneHover ? root.accentTextColor : root.textColor
+                ink: root.paneHover ? theme.accentText : theme.text
             }
             Text {
                 objectName: "courierPaneDragText"
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.paneDrag ? root.paneDragText() : ""
-                color: root.paneHover ? root.accentTextColor : root.textColor
+                color: root.paneHover ? theme.accentText : theme.text
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
             }
@@ -3369,17 +3505,17 @@ Rectangle {
             anchors.margins: 10
             // An empty list shown in the window is the drop target itself.
             visible: uploadDrop.welcome && !transfersEmpty.dropping && !folderEmpty.dropping
-            radius: 12 * root.cornerScale
-            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
+            radius: 12 * theme.corner
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
             border.width: 2
-            border.color: root.accentColor
+            border.color: theme.accent
 
             Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 40, dropPrompt.implicitWidth + 36)
                 height: dropPrompt.implicitHeight + 24
-                radius: 10 * root.cornerScale
-                color: root.accentColor
+                radius: 10 * theme.corner
+                color: theme.accent
 
                 Row {
                     id: dropPrompt
@@ -3387,14 +3523,14 @@ Rectangle {
                     spacing: 8
                     Glyph {
                         iconName: "export"
-                        ink: root.accentTextColor
+                        ink: theme.accentText
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(implicitWidth, uploadDrop.width - 120)
                         text: qsTr("Drop to upload to %1").arg(root.dropFolder || qsTr("the upload folder"))
-                        color: root.accentTextColor
+                        color: theme.accentText
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
                         elide: Text.ElideMiddle

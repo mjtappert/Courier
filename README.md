@@ -17,6 +17,9 @@ server over **SFTP**: renamed videos, their subtitles, artwork, and NFO files, i
 It needs **MediaFlo 1.14.5 or later**, which includes the SFTP library Courier uses (paramiko) and the shared
 plugin controls Courier is drawn with.
 
+Courier's window is the size of MediaFlo's other plugin windows, and French shows when MediaFlo is set to French
+(MediaFlo 1.19.4 or later, which also gives file sizes in the units chosen in MediaFlo's Settings).
+
 Courier's buttons follow MediaFlo's **Button labels** setting (Settings → General → Appearance, MediaFlo 1.15.5 or
 later): icons with labels, icons only with each name in a tooltip, or adaptive, which drops the labels in a narrow
 window.
@@ -30,7 +33,7 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
 
 1. Open **Courier** from MediaFlo's main window. With no server set up yet, it opens on its settings; once one is,
    it opens on the server browser, or on **Transfers** if that was showing last. The gear at the top right opens
-   and closes the settings at any time.
+   the settings at any time, and **Back to the server** (or **Back to the transfers**) at the top of them closes them.
 2. Enter the server address, port, user name, and the folder to upload into.
 3. Choose how to sign in:
    - **Password**: saved in the system keyring, never in MediaFlo's settings.
@@ -43,8 +46,8 @@ the latest [release](https://github.com/mjtappert/Courier/releases).
    The target shows a purple **SFTP** badge, so it is always clear files are leaving this computer.
 
 In MediaFlo 1.14.0 or later, use **Connections** in Courier to save, edit, or remove named
-SFTP connections. Your existing connection and keyring credentials are kept. Turn on **Show in MediaFlo’s Move To
-menu** and save each connection you want to offer in the footer. The footer choice applies to both Apply and
+SFTP connections. Your existing connection and keyring credentials are kept. Turn on **Show in MediaFlo's Move to
+menu** and save each connection you want to offer. That choice applies to both Apply and
 Automation; if you hide or remove that connection, choose another destination before uploading. Passwords and
 passphrases are kept separately in the system keyring and removed when you remove their connection. Older MediaFlo
 versions support only the original single-connection setup.
@@ -104,7 +107,7 @@ is only replaced when **Replace files already on the server** is on.
 
 Downloads go to MediaFlo's default folder. When that is the folder Automation watches, they are matched, renamed, and
 uploaded again by themselves; otherwise they are added to MediaFlo's file list once they arrive. Under **Transfers**
-in Courier's settings you can have a re-uploaded file **replace the original on the server**, and then **delete the
+in Courier's settings you can have a re-uploaded file **Replace the original on the server**, and then **delete the
 copy on this computer**.
 
 On a Synology NAS, turn on SFTP in **Control Panel → File Services → FTP → SFTP**. Its top folder `/` only lists the
@@ -127,8 +130,8 @@ Uploads and downloads run in the background, so MediaFlo carries on while they a
 MediaFlo's status bar.
 
 - **Files at a time** sends one to five files at once over one signed-in connection.
-- Finish or cancel that connection’s transfers before queuing work on a different connection. Changing the footer
-  choice never retargets files already in the queue.
+- Finish or cancel that connection's transfers before queuing work on a different connection. Changing the
+  upload target never retargets files already in the queue.
 - Each file can be paused, resumed, or cancelled, or all of them with **Pause all**, **Resume all**, and
   **Cancel all**. **Clear finished** tidies the list.
 - A paused or interrupted file carries on where it stopped, even after MediaFlo restarts.
@@ -155,12 +158,12 @@ keys. Older MediaFlo versions are unaffected.
 - Each file is sent as `name.part`, checked for size, then renamed, so the server never shows half a file.
 - Files already on the server are kept unless **Replace files already on the server** is on.
 - When downloading, a file already on this computer is kept (one the same size counts as downloaded) unless
-  **Replace files already on this computer when downloading** is on. The new copy arrives as `name.part` and only
+  **Replace files when downloading** is on. The new copy arrives as `name.part` and only
   replaces the old file once complete.
 - **After uploading** can keep the local files or delete them. They are deleted only when every file of that change
   uploaded.
 - Undo in MediaFlo changes only files on this computer. Uploaded copies stay on the server.
-- If a server's key changes, Courier stops and sends nothing until you use **Forget server key** and trust the new one.
+- If a server's key changes, Courier stops and sends nothing until you use **Forget server key** (under **Server** in the settings) and trust the new one.
 - Automation uploads unattended: the server must already be trusted and the password saved, and it cannot answer
   one-time codes.
 - Local files deleted after a background upload finishes aren't in MediaFlo's undo history.
