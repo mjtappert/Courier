@@ -870,3 +870,21 @@ msgstr "Réessayer"
 
 msgid "When a downloaded file is uploaded again, it takes the place of the original."
 msgstr "Quand un fichier téléchargé est de nouveau envoyé, il prend la place de l’original."
+
+msgid "Courier is a release candidate, so keep a copy of anything important until you trust it."
+msgstr "Courier est une version candidate : gardez une copie de tout ce qui est important jusqu’à ce que vous lui fassiez confiance."
+
+msgid "RC"
+msgstr "RC"
+
+msgid "REMOTE"
+msgstr "REMOTE"
+
+msgid "Release candidate"
+msgstr "Version candidate"
+
+msgid "Works with MediaFlo Remote"
+msgstr "Fonctionne avec MediaFlo Remote"
+
+msgid "Works with MediaFlo Remote: see and control %1 from your other computers and the MediaFlo Remote phone app. Turn it on in MediaFlo's Settings → Remote access."
+msgstr "Fonctionne avec MediaFlo Remote : voyez et contrôlez %1 depuis vos autres ordinateurs et l’application MediaFlo Remote. Activez-le dans Paramètres → Accès à distance de MediaFlo."

@@ -2,8 +2,8 @@
 
 **Sorted here. Delivered there.**
 
-> **Beta.** Courier is early in development. Keep a copy of anything important until you trust it with your files.
-> MediaFlo shows an orange **BETA** badge beside it in Settings and in Courier's window.
+> **Release candidate.** Courier is nearly done and being checked before it's called stable. Keep a copy of anything important until you trust it with your files.
+> Its window shows an orange **RC** badge (MediaFlo's plugin list still says **BETA** for now), and a **REMOTE** badge: it works with MediaFlo Remote.
 >
 > Courier is provided on a best-effort basis, with no warranty. The authors accept zero liability for lost, damaged,
 > overwritten, or incomplete files, or any other loss from using it. The **ⓘ** button in Courier's header shows this
